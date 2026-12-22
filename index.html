@@ -1,0 +1,29 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>수심</title>
+  <meta name="description" content="꼬리질문으로 CS 지식의 깊이를 재는 면접 학습 웹앱">
+  <meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#0e1329" media="(prefers-color-scheme: dark)">
+  <meta name="apple-mobile-web-app-title" content="수심">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <script>
+    // Before anything is drawn, so a chosen theme never flashes the other one.
+    try { document.documentElement.dataset.theme = JSON.parse(localStorage.getItem('cs-card')).settings.theme || 'auto'; } catch (e) { /* first visit */ }
+  </script>
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="apple-touch-icon" href="icons/icon-180.png">
+  <link rel="icon" href="icons/icon-180.png">
+  <link rel="stylesheet" href="style.css">
+  <!-- Loaded without blocking: on a slow connection the iPhone's own font shows first. -->
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+KR:wght@400;500;700&amp;display=swap" media="print" onload="this.media='all'">
+</head>
+<body>
+  <div id="app"><main class="center"><p class="muted">카드를 불러오는 중이에요.</p></main></div>
+  <noscript>이 앱은 JavaScript가 켜져 있어야 동작해요.</noscript>
+  <script type="module" src="app.js"></script>
+</body>
+</html>

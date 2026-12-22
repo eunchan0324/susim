@@ -1,0 +1,5 @@
+node_modules/
+.DS_Store
+.claude/
+기획서.md
+design/
