@@ -1,12 +1,17 @@
-import * as srs from './srs.js?v=2';
+import * as srs from './srs.js?v=4';
 import { createCharacter } from './character.js?v=2';
 
 const KEY = 'susim';
 const OLD_KEY = 'cs-card'; // the first version's record: read once, then left untouched
 const root = document.getElementById('app');
-let deck = null;      // { order, total, byId }
+let deck = null;      // { stages: [{ title, cards }], order, total, byId }
 let state = null;
-let view = { name: 'today' };  // today | progress | settings | peek; not saved, so reopening always lands on today's card
+const wide = matchMedia('(min-width: 1000px)');
+const EXPERIMENT = ['lab', 'desk']; // time here is not part of the daily five minutes
+// today | progress | settings | peek, then desk (a computer: every card, its theory and experiment)
+// or lab (a phone: the experiment to read).
+// Not saved, so reopening always lands on today's card.
+let view = { name: 'today' };
 let undo = null;      // one step back, in memory only
 let shownAt = Date.now(); // when the current screen appeared, for the time spent
 let ticking = null;
@@ -54,6 +59,9 @@ const btn = (label, onclick, cls = '', sub = '') => h('button', { type: 'button'
 const show = (v) => { lap(); view = v; render(); };
 const today = () => srs.dayKey();
 const card = (id) => deck.byId.get(id);
+const stageOf = (id) => deck.stages.findIndex((s) => s.cards.includes(id));
+const place = (id) => `${stageOf(id) + 1}단계 · ${card(id).topic}`;
+const learnedIn = (stage) => stage.cards.filter((id) => state.cards[id] && !state.cards[id].relearn).length;
 const item = () => state.session.queue[state.session.pos];
 
 // ---------- storage ----------
@@ -71,17 +79,26 @@ function load() {
       return old?.version === 1 && old.cards ? srs.migrate(old) : srs.newState();
     }
     const s = JSON.parse(text);
-    if (s?.version === 2 && s.cards && s.settings && s.days) return s;
+    if (s?.version === 2 && s.cards && s.settings && s.days) {
+      s.labs ??= {};
+      for (const l of Object.values(s.labs)) l.past = [].concat(l.past ?? []);
+      return s;
+    }
   } catch { /* fall through */ }
   if (text) localStorage.setItem(`${KEY}-broken`, text);
   return srs.newState();
 }
 
+const begun = ({ queue, pos, phase }) => pos > 0 || phase !== srs.firstPhase(queue[0]);
+
 function ensureSession() {
   const t = today();
-  const ok = state.session?.date === t && state.session.queue.every((q) => card(q.id));
-  if (ok) return false;
-  state.session = srs.buildSession(state, deck.order, t);
+  const old = state.session;
+  const fits = old?.date === t && old.queue.every((q) => card(q.id));
+  if (fits && (old.started || begun(old))) return false;
+  const fresh = srs.buildSession(state, deck.order, t); // a day not begun yet follows the current card order
+  if (fits && JSON.stringify(old.queue) === JSON.stringify(fresh.queue)) return false;
+  state.session = fresh;
   undo = null;
   save();
   return true;
@@ -93,7 +110,7 @@ function ensureSession() {
 function lap() {
   const s = state.session;
   const now = Date.now();
-  if (s.started && s.pos < s.queue.length) s.spent += Math.min(now - shownAt, 180000);
+  if (s.started && s.pos < s.queue.length && !EXPERIMENT.includes(view.name)) s.spent += Math.min(now - shownAt, 180000);
   shownAt = now;
 }
 
@@ -169,7 +186,9 @@ const undoButton = () => undo && h('button', { type: 'button', class: 'text', on
 const homeHeader = (withUndo) => h('header', {}, h('div', { class: 'bar' },
   h('button', { type: 'button', class: 'where', onclick: () => show({ name: 'progress' }) }, '내 진도', h('span', { 'aria-hidden': 'true' }, ' ›')),
   withUndo && undoButton(),
-  h('button', { type: 'button', class: 'icon', 'aria-label': '설정', onclick: () => show({ name: 'settings' }) }, icon('settings'))));
+  h('button', { type: 'button', class: 'icon', 'aria-label': '설정', onclick: openSettings }, icon('settings'))));
+
+const openSettings = () => show({ name: 'settings', back: view });
 
 function subHeader(title, back = { name: 'today' }) {
   return h('header', {}, h('div', { class: 'bar' },
@@ -209,19 +228,21 @@ const briefBody = ({ brief }) => [
 ];
 
 // One part of an explanation: text, then new words, code or numbered steps, then what follows from them.
-function studySection({ h: title, p = [], terms, code, steps, after = [] }) {
+function studySection({ h: title, p = [], terms, code, steps, after = [] }, again) {
   const text = (list) => list.map((t) => h('p', {}, t));
-  return h('section', { class: 'part' }, h('h2', {}, title), text(p),
+  return h('section', { class: again ? 'part again' : 'part' }, h('h2', {}, title, again && h('small', {}, '다시 읽기')), text(p),
     terms && h('dl', { class: 'terms' }, terms.map(([t, d]) => h('div', {}, h('dt', {}, t), h('dd', {}, d)))),
     code && h('pre', { tabindex: 0 }, code.join('\n')),
     steps && h('ol', { class: 'steps' }, steps.map(([t, d]) => h('li', {}, h('b', {}, t), h('span', {}, d)))),
     text(after));
 }
 
-function studyBody(c) {
+function studyBody(c, again = []) {
   const { sections, table, pitfall } = c.study;
   return [
-    sections.map(studySection),
+    c.before.length > 0 && h('p', { class: 'before' }, h('span', {}, '먼저 알면 좋은 카드'),
+      c.before.map((id) => h('button', { type: 'button', class: 'link', onclick: () => (view.name === 'desk' ? openCard(id) : show({ name: 'peek', id, open: true, back: view })) }, card(id).title))),
+    sections.map((s) => studySection(s, again.includes(s.h))),
     table && [h('h2', {}, '한눈에 비교'), h('table', {},
       h('thead', {}, h('tr', {}, table.head.map((t) => h('th', { scope: 'col' }, t)))),
       h('tbody', {}, table.rows.map((r) => h('tr', {}, r.map((t, i) => (i ? h('td', {}, t) : h('th', { scope: 'row' }, t)))))))],
@@ -242,9 +263,142 @@ function safariNotice() {
 }
 
 const peekBody = (c, open) => [h('h1', { class: 'small' }, c.title), briefBody(c),
+  c.lab && h('button', { type: 'button', class: 'line lab-link', onclick: () => openLab(c.id) }, h('span', { class: 'strong' }, '직접 해보기', h('small', {}, `${wide.matches ? '' : 'PC에서 '}${c.lab.minutes}분, ${c.lab.title}`)), icon('next')),
   h('details', { class: 'full', open }, h('summary', {}, '더 자세한 설명'), h('div', {}, studyBody(c)))];
 
-// How far the 104 cards have come: one bar and its legend.
+// ---------- experiments and the desk ----------
+
+async function copy(text, done) {
+  let ok = await navigator.clipboard?.writeText(text).then(() => true, () => false);
+  if (!ok) { // some browsers refuse the call above but still allow copying a selection
+    const from = document.activeElement;
+    const box = h('textarea', { style: 'position:fixed;opacity:0' });
+    box.value = text;
+    document.body.append(box);
+    box.select();
+    ok = document.execCommand('copy');
+    box.remove();
+    from?.focus({ preventScroll: true });
+  }
+  toast(ok ? done : '복사하지 못했어요. 직접 선택해서 복사해 주세요.');
+}
+
+// So the experiment opens on the computer without searching for it.
+async function sendToComputer(id) {
+  const url = new URL(`#${id}`, location.href).href;
+  if (!navigator.share) return copy(url, '주소를 복사했어요.');
+  try { await navigator.share({ url }); } catch { /* closed without sending */ }
+}
+
+const codeBlock = (code) => h('div', { class: 'code' }, h('pre', { tabindex: 0 }, code.join('\n')),
+  wide.matches && h('button', { type: 'button', class: 'act', onclick: () => copy(code.join('\n'), '복사했어요.') }, '복사'));
+
+const steps = (list) => list.map((s) => [h('h3', {}, s.h), s.p.map((t) => h('p', {}, t)), codeBlock(s.code)]);
+const digDeeper = ({ more }) => [h('h2', {}, '더 파보기'),
+  more.map((m) => h('details', {}, h('summary', {}, m.q), h('div', {}, h('p', {}, m.a), m.code && codeBlock(m.code))))];
+const said = (title, text) => text?.trim() && [h('h3', {}, title), h('p', { class: 'said' }, text.trim())];
+const written = (note) => [said('내 예상', note.guess), said('내 결과', note.actual), said('내가 쓴 이유', note.why)];
+const earlier = (past) => past.length > 0 && [h('h2', {}, '지난 기록'),
+  past.toReversed().map((note) => h('details', {}, h('summary', {}, niceDay(note.done)), h('div', {}, written(note))))];
+
+// Guess, run, compare, run again, explain. The phone shows the same steps to read; only a computer can run and write.
+function labBody(c) {
+  const { lab, id } = c;
+  const mine = { guess: '', actual: '', why: '', done: null, past: [], ...state.labs[id] };
+  const keep = () => { state.labs[id] = mine; save(); };
+  const boxes = {};
+  const field = (key, label, hint) => {
+    if (!wide.matches) return h('p', {}, label);
+    const box = h('textarea', { rows: key === 'actual' ? 2 : 3, maxlength: 2000, placeholder: hint, oninput: () => { mine[key] = box.value; keep(); } });
+    box.value = mine[key];
+    boxes[key] = box;
+    return h('label', { class: 'field' }, label, box);
+  };
+  const finish = () => {
+    const missing = ['guess', 'why'].find((k) => !mine[k].trim());
+    if (missing) {
+      boxes[missing].focus();
+      toast(missing === 'guess' ? '1번에 예상을 한 줄 적어 주세요.' : '5번에 이유를 한 줄 적어 주세요.');
+      return;
+    }
+    mine.done = today();
+    keep();
+    openCard(id);
+    root.querySelector('.again')?.scrollIntoView();
+  };
+  const markDone = () => { mine.done = today(); keep(); show(view.back ?? { name: 'today' }); toast('해봤음으로 표시했어요.'); };
+  return [
+    h('p', { class: 'meta' }, `직접 해보기 · 약 ${lab.minutes}분`),
+    h('h1', { class: 'small' }, lab.title),
+    !wide.matches && h('div', { class: 'notice' }, h('p', {}, '실행은 PC에서 해요. 폰에서는 어떤 실험인지 미리 읽어 보세요.'), btn('PC로 주소 보내기', () => sendToComputer(id), 'main')),
+    h('h2', {}, '1. 먼저 예상하기'), field('guess', lab.guess, '틀려도 괜찮아요. 그렇게 생각한 이유도 적어 보세요.'),
+    h('h2', {}, '2. 실행하기'), h('p', { class: 'muted' }, lab.need), steps(lab.steps),
+    h('h2', {}, '3. 결과 비교하기'), wide.matches && field('actual', '화면에 나온 결과를 적어 두세요.', '그대로 붙여 넣어도 돼요.'),
+    h('details', {}, h('summary', {}, '예시 결과 보기'), h('div', {}, lab.result.p.map((t) => h('p', {}, t)), h('pre', {}, lab.result.code.join('\n')))),
+    h('h2', {}, `4. ${lab.again.h}`), steps(lab.again.steps),
+    h('h2', {}, '5. 이유를 내 말로 쓰기'), field('why', lab.explain, '한두 줄이면 충분해요.'),
+    !wide.matches && h('details', {}, h('summary', {}, '설명 보기'), h('div', {}, h('p', {}, lab.compare))),
+    wide.matches ? btn('다 했어요', finish, 'main', '설명과 비교하고 이론을 다시 읽어요') : !mine.done && btn('PC에서 해봤어요', markDone),
+    digDeeper(lab),
+    wide.matches && earlier(mine.past),
+  ];
+}
+
+// A finished experiment: what was written, next to the theory it explains.
+function labNotes(c) {
+  const { lab, id } = c;
+  const mine = state.labs[id];
+  return [
+    h('p', { class: 'meta' }, `직접 해보기 · ${niceDay(mine.done)}에 해봤어요`),
+    h('h1', { class: 'small' }, lab.title),
+    h('p', {}, `왼쪽에 표시한 이론을 다시 읽어 보세요. ${lab.reread.note}`),
+    written(mine),
+    h('p', { class: 'key' }, h('small', {}, '설명과 비교해 보세요'), lab.compare),
+    btn('다시 해보기', () => startOver(id), '', '지금 적은 내용은 지난 기록에 남아요'),
+    digDeeper(lab),
+    earlier(mine.past ?? []),
+    h('h2', {}, '실험 방법'),
+    h('details', {}, h('summary', {}, '다시 보기'), h('div', {}, steps(lab.steps), steps(lab.again.steps))),
+  ];
+}
+
+// Empty boxes for another try; everything written before is kept.
+function startOver(id) {
+  const { past = [], ...note } = state.labs[id];
+  state.labs[id] = { guess: '', actual: '', why: '', done: null, past: [...past, note] };
+  save();
+  openCard(id);
+}
+
+// The computer's one place to look things up: progress, theory and experiment, side by side.
+function deskScreen() {
+  const c = card(view.id);
+  const level = (x) => (!state.cards[x] ? ['rest', '아직 안 봄'] : state.cards[x].sure ? ['sure', '확실함'] : ['learning', '공부 중']);
+  const done = c.lab && state.labs[c.id]?.done;
+  return [
+    subHeader('홈'),
+    h('nav', { 'aria-label': '전체 카드' }, totals(), deck.stages.map((s, n) => [h('h2', {}, `${n + 1}. ${s.title}`, h('small', {}, `${learnedIn(s)} / ${s.cards.length}`)),
+      s.cards.map((x) => h('button', { type: 'button', 'aria-current': x === c.id && 'true', onclick: () => openCard(x) },
+        h('i', { class: level(x)[0], role: 'img', 'aria-label': level(x)[1] }), h('span', {}, card(x).title),
+        card(x).lab && h('small', {}, srs.tried(state, x) ? '해봤음' : '실험')))])),
+    h('main', {}, h('div', { class: 'read' }, h('p', { class: 'meta' }, place(c.id)), h('h1', {}, c.title), briefBody(c), studyBody(c, done ? c.lab.reread.parts : []))),
+    c.lab && h('section', { class: 'lab', 'aria-label': '직접 해보기' }, done ? labNotes(c) : labBody(c)),
+  ].filter(Boolean);
+}
+
+function openCard(id) {
+  const top = root.querySelector('nav')?.scrollTop ?? 0; // keep the list where it was
+  show({ name: 'desk', id });
+  root.querySelector('nav').scrollTop = top;
+  root.querySelector('[aria-current]').scrollIntoView({ block: 'nearest' });
+}
+
+const openLab = (id) => (wide.matches ? openCard(id) : show({ name: 'lab', id, back: view }));
+
+const allCards = () => wide.matches && h('button', { type: 'button', class: 'line all', onclick: () => openCard(deck.order[0]) },
+  h('span', { class: 'strong' }, '전체 카드 보기', h('small', {}, '진도, 이론, 실험을 한곳에서 봐요')), icon('next'));
+
+// How far all the planned cards have come: one bar and its legend.
 function totals() {
   const { sure, learning } = srs.summary(state, deck.order);
   const pct = (n) => `width:${(n / deck.total) * 100}%`;
@@ -258,13 +412,18 @@ function totals() {
 
 // ---------- screens ----------
 
+const stageText = (n) => {
+  const s = deck.stages[n];
+  return `${n + 1}단계 ${s.title}, ${s.cards.length}장 중 ${learnedIn(s)}장 배웠어요.`;
+};
+
 const GOAL = 30; // seconds; a target to speak within, never a limit
 
 const screens = {
   // Shown before today's first card, and whenever the user leaves a card. The card waits where it was.
   home() {
-    const { queue, pos, phase } = state.session;
-    const begun = pos > 0 || phase !== srs.firstPhase(queue[0]);
+    const { queue, pos } = state.session;
+    const resumed = begun(state.session);
     const left = queue.slice(pos);
     const fresh = left.find((q) => q.kind === 'new');
     const daily = left.some((q) => q.kind !== 'extra');
@@ -272,12 +431,13 @@ const screens = {
     return [
       h('main', { class: 'start' }, safariNotice(), character('idle'),
         h('p', { class: 'meta' }, `${srs.dayNumber(state, today())}일째${deep ? ` · 수심 ${deep}m` : ''}`),
-        h('h1', {}, begun ? `${left.length}장 남았어요` : `오늘 ${left.length}장, 약 ${srs.minutes(left)}분`),
-        daily && h('p', { class: 'muted' }, `${begun ? `약 ${srs.minutes(left)}분이면 끝나고, ` : ''}마치면 수심 ${deep + srs.METERS}m로 내려가요.`),
-        fresh ? [h('h2', {}, '오늘 배울 것'), h('p', { class: 'strong' }, card(fresh.id).question)]
+        h('h1', {}, resumed ? `${left.length}장 남았어요` : `오늘 ${left.length}장, 약 ${srs.minutes(left)}분`),
+        daily && h('p', { class: 'muted' }, `${resumed ? `약 ${srs.minutes(left)}분이면 끝나고, ` : ''}마치면 수심 ${deep + srs.METERS}m로 내려가요.`),
+        fresh ? [h('h2', {}, '오늘 배울 것'), h('p', { class: 'strong' }, card(fresh.id).question), h('p', { class: 'hint' }, stageText(stageOf(fresh.id)))]
           : daily && [h('h2', {}, '오늘은 복습만 해요'), h('p', { class: 'strong' }, left.map((q) => card(q.id).title).join(', '))],
-        !state.firstDay && [h('h2', {}, '이렇게 해요'), h('p', {}, '한 화면을 읽고, 가린 다음 말해봐요. 내일부터는 배운 것을 짧게 복습해요.')]),
-      foot('', null, btn(begun ? '이어하기' : '시작하기', () => go({ started: true }), 'main')),
+        !state.firstDay && [h('h2', {}, '이렇게 해요'), h('p', {}, '한 화면을 읽고, 가린 다음 말해봐요. 내일부터는 배운 것을 짧게 복습해요.')],
+        allCards()),
+      foot('', null, btn(resumed ? '이어하기' : '시작하기', () => go({ started: true }), 'main')),
     ];
   },
 
@@ -286,7 +446,7 @@ const screens = {
     const { id } = item();
     const c = card(id);
     return [
-      h('main', { class: 'learn' }, h('p', { class: 'meta' }, c.topic), h('h1', { class: 'small' }, c.question), briefBody(c),
+      h('main', { class: 'learn' }, h('p', { class: 'meta' }, place(id)), h('h1', { class: 'small' }, c.question), briefBody(c),
         h('button', { type: 'button', class: 'link', onclick: () => show({ name: 'peek', id, open: true }) }, '더 자세한 설명')),
       foot('', null, btn('가리고 말해보기', () => go({ phase: 'recall' }), 'main')),
     ];
@@ -356,7 +516,9 @@ const screens = {
     const needBackup = base && srs.addDays(base, 7) <= t;
     const stuck = srs.stuckOn(state, deck.order, t);
     const extra = srs.pickExtra(state, deck.order, t, (id) => card(id).follow.length);
+    const lab = srs.pickLab(state, deck.order, (id) => !!card(id).lab);
     const deep = srs.meters(state);
+    const more = extra && btn('하나 더', () => { queue.push(extra); go({ started: true, phase: 'question' }); }, '', `${card(extra.id).title}, 더 깊은 질문`);
     return [
       h('main', { class: 'done' }, character(empty ? 'rest' : 'happy'),
         empty ? h('h1', {}, '오늘은 할 카드가 없어요') : [h('p', { class: 'meta' }, '오늘 끝'), h('h1', {}, '수심 ', meterCount(deep), 'm')],
@@ -365,10 +527,11 @@ const screens = {
         srs.summary(state, deck.order).unseen === 0 && h('p', { class: 'muted' }, `지금 준비된 카드 ${deck.order.length}개를 모두 배웠어요. 새 카드가 추가되면 이어서 나와요.`),
         needBackup && h('p', { class: 'notice', style: 'margin-top:14px' }, `${state.lastBackup ? '백업한 지 7일이 지났어요.' : '아직 백업하지 않았어요.'} 설정에서 진도를 저장해 두세요.`),
         stuck.length > 0 && [h('h2', {}, '오늘 막힌 질문'), stuck.map(({ id, follow }) => h('button', { type: 'button', class: 'line', onclick: () => show({ name: 'peek', id }) },
-          h('span', { class: 'strong' }, h('small', {}, card(id).title), follow == null ? card(id).question : card(id).follow[follow].q), icon('next')))]),
-      foot('', null, extra
-        ? btn('하나 더', () => { queue.push(extra); go({ started: true, phase: 'question' }); }, '', `${card(extra.id).title}, 더 깊은 질문`)
-        : btn('내 진도 보기', () => show({ name: 'progress' }))),
+          h('span', { class: 'strong' }, h('small', {}, card(id).title), follow == null ? card(id).question : card(id).follow[follow].q), icon('next')))],
+        lab && [h('h2', {}, '배운 것을 직접 해보기'), h('p', { class: 'strong' }, card(lab).lab.title), h('p', { class: 'hint' }, '여유 있는 날에만 해도 돼요. 안 해도 쌓이지 않아요.')],
+        allCards()),
+      foot('', null, more, lab && btn('직접 해보기', () => openLab(lab), 'main', `${card(lab).title}, ${wide.matches ? '' : 'PC에서 '}${card(lab).lab.minutes}분`),
+        !more && !lab && btn('내 진도 보기', () => show({ name: 'progress' }))),
     ];
   },
 };
@@ -388,7 +551,7 @@ function settingsScreen() {
   const pending = view.pending;
   const source = (href, text) => h('a', { href, target: '_blank', rel: 'noopener' }, text);
   return [
-    subHeader('설정'),
+    subHeader('설정', view.back),
     h('main', {},
       h('h2', { style: 'margin-top:0', id: 'theme-title' }, '화면 모드'),
       h('div', { class: 'seg', role: 'radiogroup', 'aria-labelledby': 'theme-title' }, srs.THEMES.map((t) => h('label', {},
@@ -401,7 +564,7 @@ function settingsScreen() {
         h('label', { class: 'file act' }, '파일 선택', h('input', { type: 'file', accept: '.json,.txt,application/json,text/plain', onchange: pickBackup }))),
       pending && h('div', { class: 'notice', style: 'margin-top:14px' },
         h('p', {}, `카드 ${Object.keys(pending.cards).length}개의 기록으로 바꿀까요? 지금 기록(카드 ${Object.keys(state.cards).length}개)은 사라져요.`),
-        h('div', { class: 'row' }, btn('취소', () => show({ name: 'settings' })), btn('바꾸기', restore, 'main'))),
+        h('div', { class: 'row' }, btn('취소', () => show({ ...view, pending: null })), btn('바꾸기', restore, 'main'))),
       h('h2', {}, '출처'),
       h('p', { class: 'hint' }, '질문은 ', source('https://github.com/ksundong/backend-interview-question', 'ksundong/backend-interview-question'),
         '(CC BY-NC 2.0 KR)을 바탕으로 했고, 답과 설명은 공식 문서를 참고해 새로 썼어요.'),
@@ -426,7 +589,6 @@ function progressScreen() {
   const most = Math.max(1, ...recent.map((d) => days[d] ?? 0));
   const reached = (id) => (state.cards[id].next ?? 0) / card(id).follow.length;
   const seen = deck.order.filter((id) => state.cards[id]).sort((a, b) => reached(a) - reached(b));
-  const unseen = deck.order.filter((id) => !state.cards[id]);
   return [
     subHeader('내 진도'),
     h('main', {},
@@ -446,7 +608,9 @@ function progressScreen() {
           h('span', { class: 'strong' }, card(id).title, h('small', {}, `${c.sure ? '확실함 · ' : ''}${whenText(c, t)}`)),
           h('span', { class: 'end' }, `깊이 ${c.next ?? 0} / ${total}`, depth(c.next ?? 0, total)));
       })],
-      unseen.length > 0 && [h('h2', {}, '다음에 배울 카드'), unseen.slice(0, 3).map((id) => h('div', { class: 'line' }, h('span', {}, card(id).title), h('span', { class: 'muted' }, card(id).topic)))]),
+      h('h2', {}, '배우는 순서'), deck.stages.map((s, n) => h('div', { class: 'line stage' },
+        h('span', {}, `${n + 1}단계 ${s.title}`, h('small', {}, s.cards.map((id) => card(id).title).join(' · '))),
+        h('span', { class: 'end' }, `${learnedIn(s)} / ${s.cards.length}`)))),
   ];
 }
 
@@ -476,12 +640,13 @@ async function backup() {
 async function pickBackup(e) {
   const f = e.target.files[0];
   if (!f) return;
-  try { view = { name: 'settings', pending: srs.parseBackup(await f.text()) }; render(); }
+  try { view = { ...view, name: 'settings', pending: srs.parseBackup(await f.text()) }; render(); }
   catch (err) { e.target.value = ''; toast(err.message); }
 }
 
 function restore() {
-  state = view.pending;
+  // experiment notes live on the computer, so a phone's backup must not erase them
+  state = { ...view.pending, labs: { ...view.pending.labs, ...state.labs } };
   applyTheme();
   state.lastBackup = today();
   view = { name: 'today' };
@@ -502,6 +667,8 @@ function render() {
   let parts;
   if (view.name === 'settings') parts = settingsScreen();
   else if (view.name === 'progress') parts = progressScreen();
+  else if (view.name === 'desk') parts = deskScreen();
+  else if (view.name === 'lab') parts = [subHeader('직접 해보기', view.back), h('main', { class: 'lab-read' }, labBody(card(view.id)))];
   else if (view.name === 'peek') parts = [subHeader('공부하기', view.back), h('main', {}, peekBody(card(view.id), view.open))];
   else {
     const s = state.session;
@@ -509,6 +676,10 @@ function render() {
     if (!screens[phase]) return nextCard(); // a screen that an older version saved
     parts = [phase === 'home' || phase === 'done' ? homeHeader(phase === 'done') : cardHeader(), ...screens[phase]()];
   }
+  root.className = view.name === 'desk' ? 'desk' : '';
+  // the address names the open card, so a reload or a link sent from the phone comes back to it
+  const hash = view.name === 'desk' ? `#${view.id}` : '';
+  if (location.hash !== hash) history.replaceState(null, '', hash || location.pathname);
   root.replaceChildren(...parts);
   const canvas = root.querySelector('canvas.mascot');
   if (canvas) {
@@ -529,16 +700,27 @@ async function start() {
   };
   const order = await get('order');
   const cards = (await Promise.all(order.files.map(get))).flat();
-  deck = { order: order.order, total: order.total, byId: new Map(cards.map((c) => [c.id, c])) };
+  deck = { stages: order.stages, order: order.stages.flatMap((s) => s.cards), total: order.total, byId: new Map(cards.map((c) => [c.id, c])) };
   state = load();
   applyTheme();
   ensureSession();
-  render();
+  const followLink = () => {
+    const id = location.hash.slice(1);
+    if (wide.matches && deck.byId.has(id)) view = { name: 'desk', id };
+    render();
+  };
+  followLink();
+  addEventListener('hashchange', followLink);
+  wide.addEventListener('change', () => {
+    if (view.name === (wide.matches ? 'lab' : 'desk')) { // the same card in the other layout
+      if (card(view.id).lab) openLab(view.id); else show({ name: 'peek', id: view.id });
+    } else render();
+  });
   navigator.storage?.persist?.().catch(() => {});
   document.addEventListener('visibilitychange', () => {
     if (document.hidden) { lap(); save(); return; }
     shownAt = Date.now();
-    if (ensureSession()) show({ name: 'today' });
+    if (ensureSession()) { if (!EXPERIMENT.includes(view.name)) show({ name: 'today' }); }
     else if (mascot?.lost()) render(); // iOS may drop the drawing while the app is in the background
   });
 }

@@ -1,5 +1,5 @@
 {
-  "total": 104,
+  "total": 107,
   "files": [
     "network",
     "os",
@@ -8,21 +8,54 @@
     "java",
     "spring"
   ],
-  "order": [
-    "net-tcp-udp",
-    "os-process-thread",
-    "db-index",
-    "java-jvm",
-    "db-transaction",
-    "spring-di",
-    "java-gc",
-    "net-handshake",
-    "java-collections",
-    "spring-bean",
-    "net-https",
-    "java-oop",
-    "ds-hash",
-    "os-context-switch",
-    "ds-array-linkedlist"
+  "stages": [
+    {
+      "title": "프로그램이 실행되는 법",
+      "cards": [
+        "os-hardware",
+        "os-kernel",
+        "os-stack-heap",
+        "os-process-thread",
+        "os-context-switch"
+      ]
+    },
+    {
+      "title": "데이터를 담는 법",
+      "cards": [
+        "ds-array-linkedlist",
+        "ds-hash"
+      ]
+    },
+    {
+      "title": "컴퓨터끼리 대화하는 법",
+      "cards": [
+        "net-tcp-udp",
+        "net-handshake",
+        "net-https"
+      ]
+    },
+    {
+      "title": "Java가 돌아가는 법",
+      "cards": [
+        "java-oop",
+        "java-jvm",
+        "java-collections",
+        "java-gc"
+      ]
+    },
+    {
+      "title": "데이터를 저장하는 법",
+      "cards": [
+        "db-index",
+        "db-transaction"
+      ]
+    },
+    {
+      "title": "Spring이 해주는 일",
+      "cards": [
+        "spring-di",
+        "spring-bean"
+      ]
+    }
   ]
 }

@@ -103,6 +103,9 @@ button:active { opacity: .65; }
 .icon { width: 44px; margin-right: -10px; padding: 0; display: inline-grid; place-items: center; color: var(--soft); }
 svg { width: 24px; height: 24px; flex: none; }
 .text { padding: 0 8px; font-size: 15px; color: var(--soft); }
+.before { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 14px; margin: 16px 0 0; }
+.before span { font-size: 15px; color: var(--soft); }
+.before .link { min-height: 44px; }
 .link { padding: 0; font-size: 15px; font-weight: 500; text-decoration: underline; text-underline-offset: 3px; }
 .act { padding: 0 16px; font-size: 15px; font-weight: 700; background: var(--fill); }
 a { color: inherit; text-underline-offset: 3px; }
@@ -186,6 +189,7 @@ ol.days .now { color: var(--ink); font-weight: 700; }
 ol.days .now.on i { background: var(--mark); }
 .line { display: flex; justify-content: space-between; align-items: center; gap: 16px; min-height: 60px; border-top: 1px solid var(--line); line-height: 1.5; }
 button.line { width: 100%; padding: 8px 0; border-radius: 0; text-align: left; }
+.line.stage { padding: 10px 0; }
 .line small { display: block; font-size: 14px; font-weight: 400; color: var(--soft); }
 .line .end { flex: none; display: grid; justify-items: end; gap: 6px; font-size: 14px; color: var(--soft); font-variant-numeric: tabular-nums; }
 .line .end i { width: 14px; }
@@ -205,3 +209,45 @@ button.line { width: 100%; padding: 8px 0; border-radius: 0; text-align: left; }
 .file input { position: absolute; inset: 0; opacity: 0; width: 100%; cursor: pointer; }
 .file:focus-within { outline: 3px solid var(--mark); }
 @media (prefers-reduced-motion: reduce) { .track > div { transition: none; } }
+
+/* ---------- experiments, and the desk on a computer ---------- */
+
+.lab-link { margin-top: 14px; }
+.lab-link + details { border-top: 1px solid var(--line); }
+h3 { font-size: 16px; font-weight: 700; margin: 18px 0 4px; }
+section.lab h2, .lab-read h2 { font-size: 18px; color: var(--ink); margin: 32px 0 6px; }
+.code { position: relative; }
+.code .act { position: absolute; top: 6px; right: 6px; min-height: 36px; background: var(--bg); }
+.field { display: block; }
+textarea { display: block; width: 100%; margin: 8px 0 4px; padding: 12px 14px; border: 1.5px solid var(--line); border-radius: 12px; background: var(--bg); color: inherit; font: inherit; font-size: 16px; resize: vertical; }
+textarea:focus { outline: none; border-color: var(--ink); }
+textarea::placeholder { color: var(--soft); }
+section.lab > .btn, main > .btn, main > .notice .btn { width: 100%; }
+section.lab > .btn, .lab-read > .btn { margin: 18px 0 0; }
+.line.all { margin-top: 26px; border-bottom: 1px solid var(--line); }
+.said { white-space: pre-wrap; }
+section.lab .key { margin-top: 18px; font-size: 16px; font-weight: 500; }
+.again { scroll-margin-top: 20px; margin: 26px -18px 0; padding: 2px 18px 10px; border-radius: 14px; box-shadow: inset 0 0 0 2px var(--mark); }
+.again h2 { display: flex; justify-content: space-between; align-items: baseline; margin-top: 14px; }
+.again h2 small { font-size: 14px; color: var(--mark); }
+
+#app.desk { max-width: none; display: grid; grid-template: auto minmax(0, 1fr) / 264px minmax(0, 1fr); }
+#app.desk:has(.lab) { grid-template-columns: 264px minmax(0, 1fr) minmax(0, 1fr); }
+.desk > header { grid-column: 1 / -1; padding-bottom: 6px; border-bottom: 1px solid var(--line); }
+.desk > :not(header) { min-height: 0; overflow-y: auto; padding: 26px 36px 48px; }
+.desk > :not(header), .desk pre { scrollbar-width: thin; scrollbar-color: var(--line) transparent; }
+.desk > section { border-left: 1px solid var(--line); }
+.read, .desk > section > * { max-width: 680px; margin-left: auto; margin-right: auto; }
+.desk .read h1 { font-size: 26px; margin-bottom: 10px; }
+
+.desk > nav { padding: 0 12px 24px; border-right: 1px solid var(--line); }
+.desk .split { margin: 20px 12px 10px; }
+.desk .legend { margin: 0 12px; justify-content: flex-start; font-size: 14px; }
+.desk nav h2 { display: flex; justify-content: space-between; gap: 10px; margin: 18px 12px 2px; font-size: 14px; }
+.desk nav h2 small { font-variant-numeric: tabular-nums; }
+.desk nav button { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 38px; padding: 4px 12px; font-size: 16px; line-height: 1.4; text-align: left; }
+.desk nav button i { flex: none; width: 10px; height: 10px; border-radius: 3px; }
+.desk nav button span { flex: 1; }
+.desk nav button:hover { background: var(--fill); }
+.desk nav [aria-current] { background: var(--fill); font-weight: 700; }
+.desk nav small { flex: none; font-size: 13px; font-weight: 500; color: var(--soft); }

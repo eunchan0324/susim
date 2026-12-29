@@ -3,6 +3,9 @@
     "id": "spring-di",
     "topic": "Spring",
     "title": "DI와 IoC",
+    "before": [
+      "java-oop"
+    ],
     "question": "Spring의 IoC와 DI를 설명해보세요.",
     "answer": [
       "IoC는 객체를 만들고 연결하는 제어를 개발자 코드 대신 프레임워크가 맡는다는 개념입니다.",
@@ -180,6 +183,10 @@
     "id": "spring-bean",
     "topic": "Spring",
     "title": "Spring Bean",
+    "before": [
+      "spring-di",
+      "os-process-thread"
+    ],
     "question": "Spring Bean이 무엇인지 설명해보세요.",
     "answer": [
       "Spring Bean은 Spring 컨테이너가 만들고 관리하는 객체입니다.",

@@ -24,8 +24,20 @@ function format(d) {
 }
 
 // `days` holds the finished days: { '2026-12-29': { cards: 4, sec: 280 } }
+// `labs` holds what was written during an experiment: { 'os-process-thread': { guess, actual, why, done: day or null, past: [earlier tries] } }
 export function newState() {
-  return { version: 2, settings: { theme: 'auto' }, cards: {}, days: {}, session: null, lastBackup: null, firstDay: null };
+  return { version: 2, settings: { theme: 'auto' }, cards: {}, days: {}, labs: {}, session: null, lastBackup: null, firstDay: null };
+}
+
+// Finished at least once, even if it was started over since.
+export const tried = (state, id) => !!(state.labs[id]?.done || state.labs[id]?.past?.length);
+
+// The one experiment to suggest: the card learned most recently that has one and has not been tried.
+// Nothing piles up: skipping it only means it is offered again.
+export function pickLab(state, order, hasLab) {
+  const learnedOn = (id) => state.cards[id].log.filter((l) => l[1] === 'learn').at(-1)?.[0] ?? '';
+  return order.filter((id) => state.cards[id] && !state.cards[id].relearn && hasLab(id) && !tried(state, id))
+    .sort((a, b) => learnedOn(b).localeCompare(learnedOn(a)))[0] ?? null;
 }
 
 // ---------- one card ----------
@@ -204,6 +216,11 @@ export function parseBackup(text) {
   if (THEMES.includes(clean.settings.theme)) out.settings.theme = clean.settings.theme;
   for (const [day, d] of Object.entries(from.days ?? {})) {
     if (isDay(day)) out.days[day] = { cards: isCount(d?.cards) ? d.cards : 0, sec: isCount(d?.sec) ? d.sec : null };
+  }
+  const note = (t) => (typeof t === 'string' ? t.slice(0, 2000) : '');
+  const attempt = (l) => ({ guess: note(l.guess), actual: note(l.actual), why: note(l.why), done: isDay(l.done) ? l.done : null });
+  for (const [id, l] of Object.entries(from.labs ?? {})) {
+    if (/^[a-z0-9-]+$/.test(id) && l) out.labs[id] = { ...attempt(l), past: (Array.isArray(l.past) ? l.past : []).filter((x) => isDay(x?.done)).map(attempt) };
   }
   return out;
 }

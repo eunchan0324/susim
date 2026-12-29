@@ -3,6 +3,9 @@
     "id": "db-index",
     "topic": "데이터베이스",
     "title": "DB 인덱스",
+    "before": [
+      "os-hardware"
+    ],
     "question": "인덱스를 사용하는 이유와 장단점을 설명해보세요.",
     "answer": [
       "인덱스는 원하는 행을 빨리 찾으려고 컬럼 값을 정렬해서 따로 저장해 둔 구조입니다.",
@@ -193,6 +196,9 @@
     "id": "db-transaction",
     "topic": "데이터베이스",
     "title": "트랜잭션",
+    "before": [
+      "os-process-thread"
+    ],
     "question": "트랜잭션이 무엇인지 설명해보세요.",
     "answer": [
       "트랜잭션은 모두 성공하거나 모두 취소되어야 하는 작업의 묶음입니다.",

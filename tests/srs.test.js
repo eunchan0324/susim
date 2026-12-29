@@ -240,3 +240,37 @@ test('모르는 화면 모드는 자동으로 돌아간다', () => {
   const back = (theme) => s.parseBackup(JSON.stringify({ app: 'cs-card', state: { ...s.newState(), settings: { theme } } })).settings.theme;
   assert.deepEqual([back('dark'), back('pink'), back(undefined)], ['dark', 'auto', 'auto']);
 });
+
+test('실험 메모도 백업되고, 이상한 값은 걸러진다', () => {
+  const labs = { 'os-process-thread': { guess: '200만', actual: '1103592', why: '겹쳐서 사라진다', done: '2026-12-29', past: [] } };
+  const back = (l) => s.parseBackup(JSON.stringify({ app: 'cs-card', state: { ...s.newState(), labs: l } })).labs;
+  assert.deepEqual(back(labs), labs);
+  assert.deepEqual(back(undefined), {});
+  assert.deepEqual(back({ a: { guess: 1, why: 'x'.repeat(3000), done: 'soon' }, '<b>': {} }), { a: { guess: '', actual: '', why: 'x'.repeat(2000), done: null, past: [] } });
+});
+
+test('실험은 가장 최근에 배운 카드 하나만 추천한다', () => {
+  const st = s.newState();
+  const has = (id) => id !== 'c';
+  const pick = () => s.pickLab(st, ['a', 'b', 'c', 'd'], has);
+  assert.equal(pick(), null, '배운 카드가 없음');
+  st.cards.a = s.learnCard('2026-12-28');
+  st.cards.b = s.learnCard('2026-12-29');
+  st.cards.c = s.learnCard('2026-12-30');
+  assert.equal(pick(), 'b', '실험이 없는 c는 건너뜀');
+  st.labs.b = { guess: '쓰다 만 메모', actual: '', why: '', done: null };
+  assert.equal(pick(), 'b', '끝내지 않은 실험은 계속 추천');
+  st.labs.b.done = '2026-12-30';
+  assert.equal(pick(), 'a');
+  st.cards.a.relearn = true;
+  assert.equal(pick(), null, '다시 배울 카드는 아직');
+});
+
+test('다시 시작한 실험은 해본 것으로 남고, 지난 기록이 모두 백업된다', () => {
+  const st = s.newState();
+  st.cards.a = s.learnCard('2026-12-29');
+  st.labs.a = { guess: '', actual: '', why: '', done: null, past: [
+    { guess: '예상 1', actual: '결과 1', why: '이유 1', done: '2026-12-29' }, { guess: '예상 2', actual: '', why: '이유 2', done: '2026-12-30' }] };
+  assert.equal(s.pickLab(st, ['a'], () => true), null);
+  assert.deepEqual(s.parseBackup(JSON.stringify({ app: 'cs-card', state: st })).labs, st.labs);
+});

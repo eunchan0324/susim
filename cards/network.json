@@ -3,6 +3,7 @@
     "id": "net-tcp-udp",
     "topic": "네트워크",
     "title": "TCP와 UDP",
+    "before": [],
     "question": "TCP와 UDP의 차이를 설명해보세요.",
     "answer": [
       "TCP는 먼저 연결을 맺고 데이터를 보냅니다. 순서를 지켜주고, 빠진 데이터는 다시 보냅니다.",
@@ -183,12 +184,160 @@
         "t": "RFC 5681: TCP 혼잡 제어",
         "u": "https://www.rfc-editor.org/rfc/rfc5681.html"
       }
-    ]
+    ],
+    "lab": {
+      "title": "받는 쪽이 없는데 보내면 어떻게 될까",
+      "minutes": 10,
+      "need": "Java 11 이상이 필요해요. 내 PC 안에서만 주고받아서 인터넷은 쓰지 않아요.",
+      "guess": "받는 프로그램이 없는 포트로 UDP와 TCP를 한 번씩 보내요. 각각 어떻게 될까요?",
+      "steps": [
+        {
+          "h": "파일 만들기",
+          "p": [
+            "PowerShell에 붙여 넣고 Enter를 누르면 메모장이 열려요. 새 파일을 만들지 물으면 \"예\"를 누르세요."
+          ],
+          "code": [
+            "mkdir -Force ~/susim-lab",
+            "cd ~/susim-lab",
+            "notepad Send.java"
+          ]
+        },
+        {
+          "h": "코드 저장하기",
+          "p": [
+            "내 PC의 9000번 포트로 hello를 보내는 코드예요. UDP가 먼저, TCP가 나중이에요."
+          ],
+          "code": [
+            "import java.net.*;",
+            "",
+            "public class Send {",
+            "    public static void main(String[] args) throws Exception {",
+            "        InetAddress me = InetAddress.getLoopbackAddress();",
+            "        byte[] hello = \"hello\".getBytes();",
+            "",
+            "        try (DatagramSocket udp = new DatagramSocket()) {",
+            "            udp.send(new DatagramPacket(hello, hello.length, me, 9000));",
+            "            System.out.println(\"UDP: sent\");",
+            "        }",
+            "",
+            "        try (Socket tcp = new Socket(me, 9000)) {",
+            "            tcp.getOutputStream().write(hello);",
+            "            System.out.println(\"TCP: sent\");",
+            "        } catch (ConnectException e) {",
+            "            System.out.println(\"TCP: \" + e.getMessage());",
+            "        }",
+            "    }",
+            "}"
+          ]
+        },
+        {
+          "h": "받는 쪽 없이 실행하기",
+          "p": [
+            "아직 9000번 포트에서 기다리는 프로그램이 없어요. 그대로 보내 보세요."
+          ],
+          "code": [
+            "java Send.java"
+          ]
+        }
+      ],
+      "result": {
+        "p": [
+          "UDP는 보냈다고 하고, TCP는 연결을 거절당했어요. 거절 문구는 Java 버전에 따라 조금 달라요."
+        ],
+        "code": [
+          "UDP: sent",
+          "TCP: Connection refused: connect"
+        ]
+      },
+      "again": {
+        "h": "받는 쪽을 켜고 다시 보내기",
+        "steps": [
+          {
+            "h": "받는 프로그램 만들기",
+            "p": [
+              "같은 창에서 실행하면 메모장이 열려요."
+            ],
+            "code": [
+              "notepad Receive.java"
+            ]
+          },
+          {
+            "h": "코드 저장하기",
+            "p": [
+              "UDP와 TCP를 한 번씩 받고 끝나는 프로그램이에요."
+            ],
+            "code": [
+              "import java.net.*;",
+              "",
+              "public class Receive {",
+              "    public static void main(String[] args) throws Exception {",
+              "        InetAddress me = InetAddress.getLoopbackAddress();",
+              "        DatagramSocket udp = new DatagramSocket(9000, me);",
+              "        ServerSocket tcp = new ServerSocket(9000, 50, me);",
+              "        System.out.println(\"ready\");",
+              "",
+              "        DatagramPacket packet = new DatagramPacket(new byte[100], 100);",
+              "        udp.receive(packet);",
+              "        System.out.println(\"UDP got: \" + new String(packet.getData(), 0, packet.getLength()));",
+              "",
+              "        Socket client = tcp.accept();",
+              "        System.out.println(\"TCP got: \" + new String(client.getInputStream().readAllBytes()));",
+              "    }",
+              "}"
+            ]
+          },
+          {
+            "h": "새 창에서 켜기",
+            "p": [
+              "PowerShell 창을 하나 더 열고 실행하세요. ready가 나오면 기다리는 중이에요."
+            ],
+            "code": [
+              "cd ~/susim-lab",
+              "java Receive.java"
+            ]
+          },
+          {
+            "h": "원래 창에서 다시 보내기",
+            "p": [
+              "이번에는 둘 다 sent가 나오고, 새 창에 UDP got: hello와 TCP got: hello가 나와야 해요."
+            ],
+            "code": [
+              "java Send.java"
+            ]
+          }
+        ]
+      },
+      "explain": "받는 쪽이 없다는 걸 TCP만 알아챈 이유는 무엇인가요?",
+      "compare": "TCP는 데이터를 보내기 전에 3-way handshake로 상대와 연결부터 맺어요. 받는 쪽이 없으면 연결이 안 되니까 바로 알 수 있어요. UDP는 확인 없이 보내고 끝이에요. 받는 쪽이 있든 없든 똑같이 UDP: sent가 나왔으니, 보낸 쪽은 도착했는지 알 수 없어요.",
+      "reread": {
+        "note": "받는 쪽이 없을 때 TCP는 첫 단계인 SYN에서 멈춘 거예요. 그걸 떠올리면서 읽어 보세요.",
+        "parts": [
+          "TCP란",
+          "UDP란"
+        ]
+      },
+      "more": [
+        {
+          "q": "받는 프로그램이 켜져 있을 때 포트는 어떤 상태일까?",
+          "a": "Receive.java를 켠 채로 다른 창에서 실행해 보세요. TCP 줄에는 LISTENING(연결을 기다리는 중)이 있고, UDP 줄에는 상태가 비어 있어요. UDP에는 연결이라는 게 없으니까요.",
+          "code": [
+            "netstat -ano | findstr :9000"
+          ]
+        },
+        {
+          "q": "TCP로 hello를 두 번 write하면 나뉘어 도착할까?",
+          "a": "Send.java의 write 줄을 하나 더 복사해서 보내 보세요. hellohello로 이어져서 나와요. TCP는 순서를 지키지만 어디서 끊어 보냈는지는 알려주지 않아요. 그래서 HTTP 같은 프로토콜은 Content-Length처럼 길이를 따로 알려줘요."
+        }
+      ]
+    }
   },
   {
     "id": "net-handshake",
     "topic": "네트워크",
     "title": "TCP 3, 4 way handshake",
+    "before": [
+      "net-tcp-udp"
+    ],
     "question": "TCP 3 way, 4 way handshake를 설명해보세요.",
     "answer": [
       "3 way handshake는 연결을 맺는 과정입니다. SYN, SYN-ACK, ACK 순서로 주고받습니다.",
@@ -386,6 +535,9 @@
     "id": "net-https",
     "topic": "네트워크",
     "title": "HTTP와 HTTPS",
+    "before": [
+      "net-handshake"
+    ],
     "question": "HTTP와 HTTPS의 차이를 설명해보세요.",
     "answer": [
       "HTTP는 내용을 암호화하지 않고 주고받아서, 중간에서 엿보거나 바꿀 수 있습니다.",
