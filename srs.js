@@ -1,10 +1,10 @@
 // Review rules only: no DOM, no storage. Dates are 'YYYY-MM-DD' strings.
 
-export const INTERVALS = [1, 3, 7, 14, 30];
-export const SURE_STAGE = 3; // passing the 14-day review makes a card "확실함"
-export const KNOWN_STAGE = 2; // explained on the very first try: skip to 7 days
-export const MAX_REVIEWS = 12;
+export const DAILY = 4; // cards a day, whatever has piled up
+export const INTERVALS = [1, 4, 10]; // so a card comes back 1, 5 and 15 days after it was learned
+export const LAST = INTERVALS.length - 1; // this review asks the main question; passing it makes the card "확실함"
 export const DAY_START_HOUR = 4;
+export const METERS = 10; // how much deeper one finished day goes
 export const THEMES = ['auto', 'light', 'dark'];
 
 export function dayKey(now = new Date()) {
@@ -23,88 +23,112 @@ function format(d) {
   return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
 }
 
+// `days` holds the finished days: { '2026-12-29': { cards: 4, sec: 280 } }
 export function newState() {
-  return { version: 1, settings: { newPerDay: 3, theme: 'auto' }, cards: {}, session: null, lastBackup: null, firstDay: null };
+  return { version: 2, settings: { theme: 'auto' }, cards: {}, days: {}, session: null, lastBackup: null, firstDay: null };
 }
 
-// result: 'again' | 'hard' | 'good'. `card` is null the first time a card is seen.
-// Returns the next card state; never changes the input.
+// ---------- one card ----------
+// { stage, due, rewait, sure, done, next, blocked, last, log }
+// relearn: only on cards from version 1 that were never explained; they are taught again, one a day.
+// next: how many follow-up questions were answered in a row. blocked: the deep one that was missed, or null.
+
+export function learnCard(today, before) {
+  const card = { stage: 0, due: addDays(today, INTERVALS[0]), rewait: false, sure: false, done: false, next: 0, blocked: null, last: 'good', log: [[today, 'learn']] };
+  return before ? { ...card, next: before.next, log: [...before.log, ...card.log] } : card;
+}
+
+// Which question this review asks: the first follow-up, then the second, then the main question (null).
+export const askedFollow = (card) => (card.stage < LAST ? card.stage : null);
+
+// result: 'good' | 'again'. Returns the next card state; never changes the input.
 export function gradeCard(card, result, today) {
-  const first = !card;
-  const c = first
-    ? { stage: 0, due: today, rewait: false, sure: false, done: false, next: 0, blocked: null, log: [] }
-    : { ...card, log: [...card.log] };
-  c.log.push([today, result]);
-  c.last = result;
-
-  if (result === 'again') {
-    return { ...c, stage: 0, rewait: false, sure: false, done: false, due: addDays(today, 1) };
+  const c = { ...card, last: result, log: [...card.log, [today, result]] };
+  // Missed: the same question tomorrow. The last interval was not really passed, so it must be waited out again.
+  if (result === 'again') return { ...c, rewait: card.stage === LAST, due: addDays(today, 1) };
+  if (card.stage === LAST) {
+    if (card.rewait) return { ...c, rewait: false, due: addDays(today, INTERVALS[LAST]) };
+    return { ...c, sure: true, done: true, due: null };
   }
-  if (result === 'hard') {
-    // The interval was not really passed, so it must be waited out again after tomorrow.
-    return { ...c, rewait: c.stage > 0, due: addDays(today, 1) };
-  }
-  if (first) return { ...c, stage: KNOWN_STAGE, due: addDays(today, INTERVALS[KNOWN_STAGE]) };
-  if (c.rewait) return { ...c, rewait: false, due: addDays(today, INTERVALS[c.stage]) };
-  if (c.stage === SURE_STAGE) c.sure = true;
-  if (c.stage === INTERVALS.length - 1) return { ...c, done: true, due: null };
-  const stage = c.stage + 1;
-  return { ...c, stage, due: addDays(today, INTERVALS[stage]) };
+  const stage = card.stage + 1;
+  return { ...c, stage, next: Math.max(card.next, stage), due: addDays(today, INTERVALS[stage]) };
 }
 
-// The end-of-day repeat is practice: it is logged but does not move the schedule.
-export function gradeRetry(card, result, today) {
-  return { ...card, last: result, log: [...card.log, [today, `retry-${result}`]] };
+// Days until the card comes back if this answer is 'good'; null when it graduates.
+export function goodDays(card, today) {
+  const { due } = gradeCard(card, 'good', today);
+  if (!due) return null;
+  return Math.round((Date.parse(due) - Date.parse(today)) / 86400000);
 }
 
-// Did this 'good' just pass the 14-day review? Then every follow-up is asked from the top.
-export function isFullRun(before, result) {
-  return result === 'good' && !!before && before.stage === SURE_STAGE && !before.rewait;
+// ---------- "하나 더": deeper follow-ups, outside the daily four ----------
+
+// `total(id)` is how many follow-ups a card has. The shallowest card first; a question is offered once a day.
+export function pickExtra(state, order, today, total) {
+  const open = order.filter((id) => {
+    const c = state.cards[id];
+    return c && c.next > LAST - 1 && c.next < total(id) && !c.log.some(([d, r]) => d === today && r.startsWith('extra'));
+  });
+  open.sort((a, b) => state.cards[a].next - state.cards[b].next);
+  return open.length ? { id: open[0], kind: 'extra', follow: state.cards[open[0]].next } : null;
 }
 
-// Start one before where we stopped, so an answer given once is recalled again on another day.
-export function followStart(card, total, full) {
-  if (total === 0) return null;
-  if (full) return 0;
-  return Math.min(Math.max(0, (card.next ?? 0) - 1), total - 1);
+// Extra practice never moves the review schedule.
+export function gradeExtra(card, follow, result, today) {
+  const log = [...card.log, [today, `extra-${result}`]];
+  return result === 'good' ? { ...card, next: Math.max(card.next, follow + 1), blocked: null, log } : { ...card, blocked: follow, log };
 }
 
-// Returns { card, nextIndex }; nextIndex is null when the chain ends.
-export function gradeFollow(card, index, result, total) {
-  if (result === 'blocked') return { card: { ...card, next: index, blocked: index }, nextIndex: null };
-  const next = Math.max(card.next ?? 0, index + 1);
-  const blocked = card.blocked != null && card.blocked <= index ? null : card.blocked;
-  return { card: { ...card, next, blocked }, nextIndex: index + 1 < total ? index + 1 : null };
-}
+// ---------- one day ----------
 
 export function buildSession(state, order, today) {
-  const due = order
-    .filter((id) => state.cards[id] && !state.cards[id].done && state.cards[id].due <= today)
+  // Rebuilding on the same day (after a restore) must not hand out a second batch.
+  const logs = Object.values(state.cards).map((c) => c.log.filter(([d, r]) => d === today && !r.startsWith('extra')));
+  const slots = Math.max(0, DAILY - logs.filter((l) => l.length).length);
+  const learned = Object.values(state.cards).some((c) => c.log.some(([d, r]) => d === today && r === 'learn'));
+  const queue = order
+    .filter((id) => state.cards[id] && !state.cards[id].done && !state.cards[id].relearn && state.cards[id].due <= today)
     .sort((a, b) => (state.cards[a].due < state.cards[b].due ? -1 : state.cards[a].due > state.cards[b].due ? 1 : 0))
-    .slice(0, MAX_REVIEWS);
-  // Rebuilding on the same day (after a restore) must not hand out a second batch of new cards.
-  const startedToday = Object.values(state.cards).filter((c) => c.log?.[0]?.[0] === today).length;
-  const fresh = order.filter((id) => !state.cards[id]).slice(0, Math.max(0, state.settings.newPerDay - startedToday));
-  const queue = [...due.map((id) => ({ id, kind: 'review' })), ...fresh.map((id) => ({ id, kind: 'new' }))];
-  return { date: today, started: false, queue, pos: 0, phase: 'question', checks: [], follow: 0 };
+    .slice(0, slots)
+    .map((id) => ({ id, kind: 'review' }));
+  // A new card only when the reviews leave room for it.
+  const fresh = order.find((id) => state.cards[id]?.relearn) ?? order.find((id) => !state.cards[id]);
+  if (fresh && !learned && queue.length < slots) queue.push({ id: fresh, kind: 'new' });
+  return { date: today, started: false, queue, pos: 0, phase: firstPhase(queue[0]), spent: 0 };
 }
 
-// What tomorrow will bring, for the "오늘 완료" screen.
-export function preview(state, order, today) {
-  const s = buildSession(state, order, addDays(today, 1));
-  return {
-    fresh: s.queue.filter((q) => q.kind === 'new').length,
-    review: s.queue.filter((q) => q.kind === 'review').length,
-  };
+export const firstPhase = (item) => (item?.kind === 'new' ? 'learn' : 'question');
+
+// A guess to show before starting: 40 seconds for a review, two and a half minutes for a new card.
+export function minutes(items) {
+  const sec = items.reduce((sum, { kind }) => sum + (kind === 'new' ? 150 : 40), 0);
+  return Math.max(1, Math.round(sec / 60));
 }
+
+export function preview(state, order, today) {
+  const { queue } = buildSession(state, order, addDays(today, 1));
+  return { fresh: queue.filter((q) => q.kind === 'new').length, review: queue.filter((q) => q.kind === 'review').length };
+}
+
+// The first finish of the day counts; going on with "하나 더" does not change it.
+export function finishDay(state, today, cards, sec) {
+  if (!state.days[today]) state.days[today] = { cards, sec };
+}
+
+export const meters = (state) => Object.keys(state.days).length * METERS;
+
+// Average seconds over the last 7 days that were timed, or null.
+export function averageTime(state) {
+  const timed = Object.keys(state.days).sort().map((d) => state.days[d].sec).filter((s) => s > 0).slice(-7);
+  return timed.length ? Math.round(timed.reduce((a, b) => a + b, 0) / timed.length) : null;
+}
+
+// ---------- overview ----------
 
 export function summary(state, order) {
   const seen = order.filter((id) => state.cards[id]);
-  return {
-    sure: seen.filter((id) => state.cards[id].sure).length,
-    learning: seen.filter((id) => !state.cards[id].sure).length,
-    unseen: order.length - seen.length,
-  };
+  const sure = seen.filter((id) => state.cards[id].sure).length;
+  return { sure, learning: seen.length - sure, unseen: order.length - seen.length };
 }
 
 // Days on which at least one card was graded, with how many different cards: { '2026-12-22': 3 }
@@ -121,45 +145,65 @@ export function dayNumber(state, today) {
   return Object.keys(studyDays(state)).filter((d) => d < today).length + 1;
 }
 
-// Questions to look at again, most recent day first. `follow` is null when the main question was the problem.
-export function stuckList(state, order) {
+// Questions missed on that day. `follow` is null when it was the main question.
+export function stuckOn(state, order, day) {
   return order.flatMap((id) => {
     const c = state.cards[id];
-    const main = c && (c.last === 'again' || c.last === 'hard');
-    if (!main && c?.blocked == null) return [];
-    return [{ id, follow: main ? null : c.blocked, day: c.log.at(-1)?.[0] ?? '' }];
-  }).sort((a, b) => (a.day < b.day ? 1 : a.day > b.day ? -1 : 0));
+    if (!c || c.log.at(-1)?.[0] !== day) return [];
+    if (c.last === 'again') return [{ id, follow: askedFollow(c) }];
+    return c.blocked != null && c.log.at(-1)[1] === 'extra-again' ? [{ id, follow: c.blocked }] : [];
+  });
 }
 
-// Days until the card comes back if this answer is 'good'; null when it graduates.
-export function goodDays(card, today) {
-  const { due } = gradeCard(card, 'good', today);
-  if (!due) return null;
-  return Math.round((Date.parse(due) - Date.parse(today)) / 86400000);
+// ---------- older records and backups ----------
+
+// Version 1 had five steps (1, 3, 7, 14, 30 days) and three grades. Due dates and history are kept.
+export function migrate(old) {
+  const out = newState();
+  if (THEMES.includes(old.settings?.theme)) out.settings.theme = old.settings.theme;
+  out.firstDay = old.firstDay ?? null;
+  out.lastBackup = old.lastBackup ?? null;
+  for (const [id, c] of Object.entries(old.cards)) {
+    const known = !!(c.sure || c.done);
+    out.cards[id] = {
+      stage: known ? LAST : [0, 1, 1, LAST, LAST][c.stage], due: known ? null : c.due, rewait: false, sure: known, done: known,
+      next: c.next ?? 0, blocked: c.blocked ?? null, last: 'good', log: c.log ?? [],
+    };
+    if (!known && c.stage === 0) out.cards[id].relearn = true;
+  }
+  for (const [day, cards] of Object.entries(studyDays(out))) out.days[day] = { cards, sec: null };
+  return out;
 }
+
+const isDay = (v) => typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v);
+const isCount = (v) => Number.isInteger(v) && v >= 0;
 
 // Accept only the shape we wrote ourselves; throws with a message for the user.
 export function parseBackup(text) {
   const bad = () => new Error('이 앱의 백업 파일이 아니에요.');
   let raw;
   try { raw = JSON.parse(text); } catch { throw bad(); }
-  if (!raw || raw.app !== 'cs-card' || raw.state?.version !== 1 || typeof raw.state.cards !== 'object' || !raw.state.cards) throw bad();
-  const isDay = (v) => typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v);
-  const out = newState();
-  const n = raw.state.settings?.newPerDay;
-  if (Number.isInteger(n) && n >= 1 && n <= 5) out.settings.newPerDay = n;
-  if (THEMES.includes(raw.state.settings?.theme)) out.settings.theme = raw.state.settings.theme;
-  if (isDay(raw.state.firstDay)) out.firstDay = raw.state.firstDay;
-  for (const [id, c] of Object.entries(raw.state.cards)) {
-    if (!/^[a-z0-9-]+$/.test(id) || !c || !Number.isInteger(c.stage) || c.stage < 0 || c.stage >= INTERVALS.length) throw bad();
+  const from = raw?.state;
+  if (raw?.app !== 'cs-card' || ![1, 2].includes(from?.version) || typeof from.cards !== 'object' || !from.cards) throw bad();
+  const steps = from.version === 1 ? 5 : INTERVALS.length;
+  const cards = {};
+  for (const [id, c] of Object.entries(from.cards)) {
+    if (!/^[a-z0-9-]+$/.test(id) || !c || !isCount(c.stage) || c.stage >= steps) throw bad();
     if (!c.done && !isDay(c.due)) throw bad();
-    out.cards[id] = {
+    cards[id] = {
+      ...(c.relearn && { relearn: true }),
       stage: c.stage, due: c.done ? null : c.due, rewait: !!c.rewait, sure: !!c.sure, done: !!c.done,
-      next: Number.isInteger(c.next) && c.next >= 0 ? c.next : 0,
-      blocked: Number.isInteger(c.blocked) && c.blocked >= 0 ? c.blocked : null,
-      last: ['again', 'hard', 'good'].includes(c.last) ? c.last : 'good',
+      next: isCount(c.next) ? c.next : 0, blocked: isCount(c.blocked) ? c.blocked : null,
+      last: c.last === 'again' ? 'again' : 'good',
       log: Array.isArray(c.log) ? c.log.filter((l) => Array.isArray(l) && isDay(l[0]) && typeof l[1] === 'string') : [],
     };
+  }
+  const clean = { settings: { theme: from.settings?.theme }, firstDay: isDay(from.firstDay) ? from.firstDay : null, cards };
+  if (from.version === 1) return migrate(clean);
+  const out = { ...newState(), firstDay: clean.firstDay, cards };
+  if (THEMES.includes(clean.settings.theme)) out.settings.theme = clean.settings.theme;
+  for (const [day, d] of Object.entries(from.days ?? {})) {
+    if (isDay(day)) out.days[day] = { cards: isCount(d?.cards) ? d.cards : 0, sec: isCount(d?.sec) ? d.sec : null };
   }
   return out;
 }

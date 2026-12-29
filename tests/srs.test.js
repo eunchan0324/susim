@@ -3,9 +3,11 @@ import assert from 'node:assert/strict';
 import * as s from '../srs.js';
 
 const D = '2026-12-22';
+const ids = (n) => Array.from({ length: n }, (_, i) => `c-${i}`);
+// Learn on day D, then answer each review on its due date.
 const run = (steps) => {
-  let c = null, day = D;
-  for (const r of steps) { if (c) day = c.due; c = s.gradeCard(c, r, day); }
+  let c = s.learnCard(D), day = D;
+  for (const r of steps) { day = c.due; c = s.gradeCard(c, r, day); }
   return { c, day };
 };
 
@@ -19,159 +21,222 @@ test('날짜 더하기는 월과 연도를 넘긴다', () => {
   assert.equal(s.addDays('2028-02-28', 1), '2028-02-29');
 });
 
-test('처음에 바로 설명하면 7일 뒤로 건너뛰고, 최소 21일에 확실함', () => {
-  const a = run(['good']);
-  assert.equal(a.c.due, '2026-12-29');
-  const b = run(['good', 'good']);
-  assert.equal(b.c.sure, false);
-  const c = run(['good', 'good', 'good']);
-  assert.equal(c.c.sure, true);
-  assert.equal(c.day, s.addDays(D, 21));
+test('배운 뒤 1, 5, 15일째에 나오고, 세 번 말하면 확실함', () => {
+  assert.equal(run([]).c.due, s.addDays(D, 1));
+  assert.equal(run(['good']).c.due, s.addDays(D, 5));
+  assert.equal(run(['good', 'good']).c.due, s.addDays(D, 15));
+  const { c, day } = run(['good', 'good', 'good']);
+  assert.equal(day, s.addDays(D, 15));
+  assert.deepEqual([c.sure, c.done, c.due], [true, true, null]);
 });
 
-test('처음에 몰랐으면 1, 3, 7, 14일을 거쳐 25일에 확실함, 30일 뒤 졸업', () => {
-  const { c, day } = run(['again', 'good', 'good', 'good', 'good']);
-  assert.equal(c.sure, true);
-  assert.equal(day, s.addDays(D, 25));
-  const end = run(['again', 'good', 'good', 'good', 'good', 'good']);
-  assert.equal(end.c.done, true);
-  assert.equal(end.c.due, null);
+test('복습마다 다른 질문: 꼬리질문 1, 꼬리질문 2, 본 질문', () => {
+  assert.equal(s.askedFollow(run([]).c), 0);
+  assert.equal(s.askedFollow(run(['good']).c), 1);
+  assert.equal(s.askedFollow(run(['good', 'good']).c), null);
 });
 
-test('애매함은 단계를 지키고, 다음 날 맞혀도 간격을 건너뛰지 않는다', () => {
-  const { c } = run(['good', 'good', 'hard']); // 14일 단계에서 애매함
-  assert.equal(c.stage, 3);
-  const next = s.gradeCard(c, 'good', c.due);
-  assert.equal(next.sure, false);
-  assert.equal(next.stage, 3);
-  assert.equal(next.due, s.addDays(c.due, 14));
-  assert.equal(s.gradeCard(next, 'good', next.due).sure, true);
+test('막히면 내일 같은 질문이 다시 나온다', () => {
+  const { c, day } = run(['good', 'again']);
+  assert.equal(c.due, s.addDays(day, 1));
+  assert.equal(s.askedFollow(c), 1);
+  assert.equal(s.askedFollow(s.gradeCard(c, 'good', c.due)), null);
 });
 
-test('확실한 카드도 모르면 처음부터, 확실함도 취소', () => {
-  const { c } = run(['good', 'good', 'good', 'again']);
-  assert.deepEqual([c.stage, c.sure, c.done], [0, false, false]);
+test('마지막 복습에서 막히면, 다음 날 말해도 10일을 다시 기다려야 확실함', () => {
+  const { c, day } = run(['good', 'good', 'again', 'good']);
+  assert.equal(c.sure, false);
+  assert.equal(c.due, s.addDays(day, 10));
+  assert.equal(s.gradeCard(c, 'good', c.due).sure, true);
 });
 
 test('채점은 원래 값을 바꾸지 않는다 (되돌리기용)', () => {
-  const c = s.gradeCard(null, 'again', D);
+  const c = s.learnCard(D);
   const copy = structuredClone(c);
-  s.gradeCard(c, 'good', D); s.gradeRetry(c, 'good', D); s.gradeFollow(c, 0, 'blocked', 5);
+  s.gradeCard(c, 'good', D); s.gradeCard(c, 'again', D); s.gradeExtra(c, 2, 'again', D); s.gradeExtra(c, 2, 'good', D);
   assert.deepEqual(c, copy);
 });
 
-test('오늘 마지막 연습은 일정을 바꾸지 않는다', () => {
-  const c = s.gradeCard(null, 'again', D);
-  const r = s.gradeRetry(c, 'good', D);
-  assert.deepEqual([r.stage, r.due], [c.stage, c.due]);
+test('버튼에 적힌 날짜는 실제 복습일과 같다', () => {
+  let c = s.learnCard(D);
+  const shown = [];
+  while (!c.done) { shown.push(s.goodDays(c, c.due)); c = s.gradeCard(c, 'good', c.due); }
+  assert.deepEqual(shown, [4, 10, null]);
 });
 
-test('꼬리질문: 막히면 끝나고 다음에는 바로 앞 질문부터', () => {
-  let c = s.gradeCard(null, 'good', D);
-  assert.equal(s.followStart(c, 5, false), 0);
-  let r = s.gradeFollow(c, 0, 'answered', 5); assert.equal(r.nextIndex, 1);
-  r = s.gradeFollow(r.card, 1, 'answered', 5); assert.equal(r.nextIndex, 2);
-  r = s.gradeFollow(r.card, 2, 'blocked', 5); assert.equal(r.nextIndex, null);
-  assert.equal(r.card.next, 2);
-  assert.equal(s.followStart(r.card, 5, false), 1);
-  assert.equal(s.followStart(r.card, 5, true), 0);
-  r = s.gradeFollow(r.card, 1, 'answered', 5); assert.equal(r.card.blocked, 2);
-  r = s.gradeFollow(r.card, 2, 'answered', 5); assert.equal(r.card.blocked, null);
-});
-
-test('꼬리질문: 끝까지 답하면 마지막 질문을 다시 확인한다', () => {
-  const c = { ...s.gradeCard(null, 'good', D), next: 5 };
-  assert.equal(s.gradeFollow(c, 4, 'answered', 5).nextIndex, null);
-  assert.equal(s.followStart(c, 5, false), 4);
-});
-
-test('14일 복습을 통과한 날만 꼬리질문을 처음부터 묻는다', () => {
-  const { c } = run(['good', 'good']);
-  assert.equal(s.isFullRun(c, 'good'), true);
-  assert.equal(s.isFullRun(c, 'hard'), false);
-  assert.equal(s.isFullRun({ ...c, rewait: true }, 'good'), false);
-  assert.equal(s.isFullRun(null, 'good'), false);
-});
-
-test('하루 목록: 오래 밀린 복습 먼저, 최대 12개, 새 질문은 쌓이지 않음', () => {
+test('하루는 최대 4장: 복습 3장까지는 새 개념 1개가 함께 나온다', () => {
   const st = s.newState();
-  const order = Array.from({ length: 30 }, (_, i) => `c-${i}`);
-  for (let i = 0; i < 15; i++) st.cards[`c-${i}`] = { stage: 0, due: s.addDays(D, -i), done: false };
-  const q = s.buildSession(st, order, s.addDays(D, 9)).queue;
-  assert.equal(q.filter((x) => x.kind === 'review').length, 12);
-  assert.equal(q[0].id, 'c-14');
-  assert.deepEqual(q.slice(12).map((x) => x.id), ['c-15', 'c-16', 'c-17']);
+  const order = ids(10);
+  assert.deepEqual(s.buildSession(st, order, D).queue, [{ id: 'c-0', kind: 'new' }]);
+  assert.equal(s.buildSession(st, order, D).phase, 'learn');
+  for (let i = 0; i < 3; i++) st.cards[`c-${i}`] = s.learnCard(D);
+  const { queue, phase } = s.buildSession(st, order, s.addDays(D, 1));
+  assert.deepEqual(queue.map((q) => q.kind), ['review', 'review', 'review', 'new']);
+  assert.equal(phase, 'question');
 });
 
-test('같은 날 다시 만들어도 새 질문을 더 주지 않는다', () => {
+test('며칠 쉬어서 복습이 밀려도 4장이고, 오래 밀린 것부터 나온다', () => {
   const st = s.newState();
-  st.cards.a = s.gradeCard(null, 'good', D);
-  const order = ['a', 'b', 'c', 'd', 'e'];
-  assert.equal(s.buildSession(st, order, D).queue.length, 2);
-  assert.equal(s.preview(st, order, D).fresh, 3);
+  for (let i = 0; i < 9; i++) st.cards[`c-${i}`] = { ...s.learnCard(D), due: s.addDays(D, 9 - i) };
+  const { queue } = s.buildSession(st, ids(20), s.addDays(D, 30));
+  assert.deepEqual(queue.map((q) => q.id), ['c-8', 'c-7', 'c-6', 'c-5']);
+  assert.ok(queue.every((q) => q.kind === 'review'));
+});
+
+test('같은 날 다시 만들면 남은 만큼만 준다', () => {
+  const st = s.newState();
+  for (let i = 0; i < 6; i++) st.cards[`c-${i}`] = s.learnCard(D);
+  const day = s.addDays(D, 1);
+  st.cards['c-0'] = s.gradeCard(st.cards['c-0'], 'good', day);
+  assert.equal(s.buildSession(st, ids(10), day).queue.length, 3);
+  for (let i = 1; i < 4; i++) st.cards[`c-${i}`] = s.gradeCard(st.cards[`c-${i}`], 'again', day);
+  assert.equal(s.buildSession(st, ids(10), day).queue.length, 0);
+});
+
+test('오늘 새 개념을 배웠으면 다시 만들어도 또 주지 않는다', () => {
+  const st = s.newState();
+  st.cards['c-0'] = s.learnCard(D);
+  assert.equal(s.buildSession(st, ids(5), D).queue.length, 0);
+  assert.deepEqual(s.preview(st, ids(5), D), { fresh: 1, review: 1 });
+});
+
+test('매일 다 말하면 104개를 104일에 배우고, 하루 4장을 넘지 않는다', () => {
+  const st = s.newState();
+  const order = ids(104);
+  let day = D, learned = 0;
+  for (let d = 1; d <= 130; d++, day = s.addDays(day, 1)) {
+    const { queue } = s.buildSession(st, order, day);
+    assert.ok(queue.length <= s.DAILY);
+    for (const { id, kind } of queue) {
+      if (kind === 'new') { st.cards[id] = s.learnCard(day); learned = d; } else st.cards[id] = s.gradeCard(st.cards[id], 'good', day);
+    }
+  }
+  assert.equal(learned, 104);
+  assert.equal(s.summary(st, order).sure, 104);
+});
+
+test('자주 막혀도 새 개념이 완전히 끊기지 않는다', () => {
+  const st = s.newState();
+  const order = ids(104);
+  let day = D, n = 0;
+  for (let d = 1; d <= 60; d++, day = s.addDays(day, 1)) {
+    for (const { id, kind } of s.buildSession(st, order, day).queue) {
+      st.cards[id] = kind === 'new' ? s.learnCard(day) : s.gradeCard(st.cards[id], n++ % 3 === 0 ? 'again' : 'good', day);
+    }
+  }
+  assert.ok(Object.keys(st.cards).length >= 30); // at least one every other day
+});
+
+test('예상 시간: 복습 3장과 새 개념 1개면 약 5분', () => {
+  const r = { kind: 'review' };
+  assert.equal(s.minutes([r, r, r, { kind: 'new' }]), 5);
+  assert.equal(s.minutes([r]), 1);
+});
+
+test('하나 더: 앞의 꼬리질문 2개를 말한 카드만, 얕은 카드부터, 하루 한 번', () => {
+  const st = s.newState();
+  st.cards.a = { ...s.learnCard(D), next: 1 };
+  st.cards.b = { ...s.learnCard(D), next: 3 };
+  st.cards.c = { ...s.learnCard(D), next: 2 };
+  const total = () => 5;
+  assert.deepEqual(s.pickExtra(st, ['a', 'b', 'c'], D, total), { id: 'c', kind: 'extra', follow: 2 });
+  st.cards.c = s.gradeExtra(st.cards.c, 2, 'again', D);
+  assert.deepEqual([st.cards.c.next, st.cards.c.blocked, st.cards.c.due], [2, 2, s.addDays(D, 1)]);
+  assert.equal(s.pickExtra(st, ['a', 'b', 'c'], D, total).id, 'b');
+  assert.equal(s.pickExtra(st, ['a', 'b', 'c'], s.addDays(D, 1), total).id, 'c');
+  st.cards.c = s.gradeExtra(st.cards.c, 2, 'good', D);
+  assert.deepEqual([st.cards.c.next, st.cards.c.blocked], [3, null]);
+  assert.equal(s.pickExtra(st, ['a'], D, total), null);
+});
+
+test('수심은 마친 날마다 10m, 쉬어도 줄지 않고 같은 날 두 번 세지 않는다', () => {
+  const st = s.newState();
+  s.finishDay(st, D, 4, 280);
+  s.finishDay(st, D, 5, 900);
+  s.finishDay(st, s.addDays(D, 9), 4, 320);
+  assert.equal(s.meters(st), 20);
+  assert.equal(st.days[D].sec, 280);
+  assert.equal(s.averageTime(st), 300);
+  assert.equal(s.averageTime(s.newState()), null);
 });
 
 test('며칠째는 공부한 날만 세고, 쉬어도 끊기지 않는다', () => {
   const st = s.newState();
   assert.equal(s.dayNumber(st, D), 1);
-  st.cards.a = s.gradeRetry(s.gradeCard(null, 'again', D), 'good', D);
-  st.cards.b = s.gradeCard(null, 'good', D);
+  st.cards.a = s.learnCard(D);
+  st.cards.b = s.learnCard(D);
   assert.deepEqual(s.studyDays(st), { [D]: 2 });
   assert.equal(s.dayNumber(st, D), 1);
   assert.equal(s.dayNumber(st, s.addDays(D, 5)), 2);
 });
 
-test('졸업한 카드는 나오지 않는다', () => {
+test('오늘 막힌 질문은 물어본 그 질문으로 보여준다', () => {
   const st = s.newState();
-  st.cards.a = { stage: 4, due: null, done: true };
-  assert.equal(s.buildSession(st, ['a'], D).queue.length, 0);
+  const day = s.addDays(D, 1);
+  st.cards.a = s.gradeCard(s.learnCard(D), 'again', day);
+  st.cards.b = s.gradeCard({ ...s.learnCard(D), stage: s.LAST }, 'again', day);
+  st.cards.c = s.gradeCard(s.learnCard(D), 'good', day);
+  st.cards.d = s.gradeExtra({ ...s.learnCard(D), next: 2 }, 2, 'again', day);
+  const order = ['a', 'b', 'c', 'd'];
+  assert.deepEqual(s.stuckOn(st, order, day), [{ id: 'a', follow: 0 }, { id: 'b', follow: null }, { id: 'd', follow: 2 }]);
+  assert.deepEqual(s.stuckOn(st, order, s.addDays(day, 1)), []);
 });
 
-test('백업은 그대로 복원되고, 이상한 파일은 거절한다', () => {
-  const st = s.newState();
-  st.cards['net-tcp-udp'] = s.gradeCard(null, 'again', D);
-  const text = JSON.stringify({ app: 'cs-card', state: st });
-  assert.deepEqual(s.parseBackup(text).cards, st.cards);
-  for (const bad of ['', '{}', 'null', '[]', '{"app":"cs-card","state":{"version":1,"cards":{"a":{"stage":9,"due":"2026-01-01"}}}}',
-    '{"app":"cs-card","state":{"version":1,"cards":{"a":{"stage":1,"due":"내일"}}}}']) assert.throws(() => s.parseBackup(bad), /백업 파일/);
+// A record as the first version of the app saved it.
+const old = {
+  version: 1, settings: { newPerDay: 3, theme: 'dark' }, firstDay: D, lastBackup: null,
+  session: { date: '2026-12-23', queue: [{ id: 'a', kind: 'retry' }], pos: 0, phase: 'followAnswer' },
+  cards: {
+    a: { stage: 0, due: '2026-12-24', rewait: false, sure: false, done: false, next: 0, blocked: null, last: 'again', log: [[D, 'again'], [D, 'retry-good'], ['2026-12-23', 'again']] },
+    b: { stage: 2, due: '2026-12-29', rewait: false, sure: false, done: false, next: 3, blocked: 3, last: 'good', log: [[D, 'good']] },
+    c: { stage: 3, due: '2027-01-05', rewait: true, sure: false, done: false, next: 5, blocked: null, last: 'hard', log: [[D, 'hard']] },
+    d: { stage: 4, due: '2027-02-05', rewait: false, sure: true, done: false, next: 5, blocked: null, last: 'good', log: [[D, 'good']] },
+  },
+};
+
+test('예전 기록을 옮겨도 카드, 날짜, 기록이 그대로 남는다', () => {
+  const st = s.migrate(old);
+  assert.equal(st.settings.theme, 'dark');
+  assert.equal(st.session, null);
+  assert.deepEqual(Object.values(st.cards).map((c) => c.stage), [0, 1, 2, 2]);
+  assert.deepEqual(['a', 'b', 'c'].map((id) => st.cards[id].due), ['2026-12-24', '2026-12-29', '2027-01-05']);
+  assert.equal(st.cards.d.done, true);
+  assert.deepEqual(st.cards.a.log, old.cards.a.log);
+  assert.equal(st.cards.b.next, 3);
+  assert.equal(s.meters(st), 20);
+  assert.equal(s.dayNumber(st, '2026-12-29'), 3);
 });
 
-test('매일 풀면 104개를 35일에 한 바퀴, 복습은 12개를 넘지 않는다', () => {
-  const st = s.newState();
-  const order = Array.from({ length: 104 }, (_, i) => `c-${i}`);
-  let day = D, last = 0, max = 0;
-  for (let d = 1; d <= 60; d++, day = s.addDays(day, 1)) {
-    const q = s.buildSession(st, order, day).queue;
-    max = Math.max(max, q.filter((x) => x.kind === 'review').length);
-    if (q.some((x) => x.kind === 'new')) last = d;
-    for (const { id, kind } of q) st.cards[id] = s.gradeCard(st.cards[id] ?? null, kind === 'new' ? 'again' : 'good', day);
+test('예전에 설명하지 못한 카드는 복습 대신 하루 한 장씩 다시 배운다', () => {
+  const st = s.migrate(old);
+  const order = ['e', 'a', 'b', 'c', 'd'];
+  const day = '2026-12-29';
+  assert.deepEqual(s.buildSession(st, order, day).queue, [{ id: 'b', kind: 'review' }, { id: 'a', kind: 'new' }]);
+  st.cards.a = s.learnCard(day, st.cards.a);
+  assert.equal(st.cards.a.relearn, undefined);
+  assert.equal(st.cards.a.due, '2026-12-30');
+  assert.equal(st.cards.a.log.length, 4);
+  assert.deepEqual(s.buildSession(st, order, day).queue.map((q) => q.id), ['b']);
+  assert.ok(s.buildSession(st, order, '2026-12-30').queue.some((q) => q.id === 'e' && q.kind === 'new'));
+});
+
+test('백업은 그대로 복원되고, 예전 백업도 읽는다', () => {
+  const st = { ...s.migrate(old), lastBackup: null };
+  s.finishDay(st, '2026-12-29', 4, 250);
+  st.cards.a = s.gradeCard(st.cards.a, 'again', '2026-12-29');
+  const wrap = (state) => JSON.stringify({ app: 'cs-card', state });
+  assert.deepEqual(s.parseBackup(wrap(st)), st);
+  assert.deepEqual(s.parseBackup(wrap(old)), s.migrate(old));
+});
+
+test('이상한 백업 파일은 거절한다', () => {
+  const card = (c, version = 2) => JSON.stringify({ app: 'cs-card', state: { version, cards: { a: c } } });
+  for (const bad of ['', '{}', 'null', '[]', card({ stage: 3, due: D }), card({ stage: 5, due: D }, 1), card({ stage: 1, due: '내일' }), card(null)]) {
+    assert.throws(() => s.parseBackup(bad), /백업 파일/, bad);
   }
-  assert.equal(last, 35);
-  assert.ok(max <= 12);
 });
 
-test('막힌 질문은 최근 날짜부터, 막힌 꼬리질문의 번호와 함께', () => {
-  const st = s.newState();
-  st.cards.a = { ...s.gradeCard(null, 'good', '2026-12-20'), blocked: 2 };
-  st.cards.b = s.gradeCard(null, 'again', '2026-12-21');
-  st.cards.c = s.gradeCard(null, 'good', '2026-12-21');
-  assert.deepEqual(s.stuckList(st, ['a', 'b', 'c', 'new']), [
-    { id: 'b', follow: null, day: '2026-12-21' },
-    { id: 'a', follow: 2, day: '2026-12-20' },
-  ]);
-});
-
-test('버튼에 적힌 날짜는 실제 복습일과 같다', () => {
-  assert.equal(s.goodDays(null, D), 7);
-  let c = s.gradeCard(null, 'again', D);
-  const shown = [];
-  while (!c.done) { shown.push(s.goodDays(c, c.due)); c = s.gradeCard(c, 'good', c.due); }
-  assert.deepEqual(shown, [3, 7, 14, 30, null]);
-});
-
-test('화면 모드는 백업에 남고, 모르는 값은 자동으로 돌아간다', () => {
-  const back = (theme) => s.parseBackup(JSON.stringify({ app: 'cs-card', state: { ...s.newState(), settings: { newPerDay: 3, theme } } })).settings.theme;
-  assert.equal(back('dark'), 'dark');
-  assert.equal(back('pink'), 'auto');
-  assert.equal(back(undefined), 'auto');
+test('모르는 화면 모드는 자동으로 돌아간다', () => {
+  const back = (theme) => s.parseBackup(JSON.stringify({ app: 'cs-card', state: { ...s.newState(), settings: { theme } } })).settings.theme;
+  assert.deepEqual([back('dark'), back('pink'), back(undefined)], ['dark', 'auto', 'auto']);
 });

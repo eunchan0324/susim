@@ -59,7 +59,6 @@ header { padding: 6px 24px 0; }
 .back { display: inline-flex; align-items: center; gap: 4px; margin-left: -8px; padding: 0 8px 0 0; font-weight: 700; }
 .back + .where { padding-left: 4px; }
 .track { height: 3px; background: var(--line); border-radius: 2px; overflow: hidden; }
-.track.thick { height: 10px; border-radius: 5px; margin-top: 14px; }
 .track > div { height: 100%; background: var(--mark); transition: width .25s ease-out; }
 
 main { flex: 1; min-height: 0; overflow-y: auto; padding: 22px 24px 28px; -webkit-overflow-scrolling: touch; }
@@ -69,7 +68,6 @@ main:focus { outline: none; }
 /* text fades out above the buttons instead of being cut off */
 footer { position: relative; padding: 10px 24px calc(14px + env(safe-area-inset-bottom)); background: var(--bg); box-shadow: 0 -10px 12px var(--bg); }
 .row { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 8px; }
-.row.grade { grid-template-columns: 1fr 1fr 1.4fr; }
 .row.lead { grid-template-columns: 1fr 1.6fr; }
 
 /* ---------- text ---------- */
@@ -82,7 +80,6 @@ p { margin: 0 0 8px; }
 .muted { color: var(--soft); }
 .meta { font-size: 15px; line-height: 1.5; color: var(--soft); margin: 0 0 8px; }
 .hint { font-size: 14px; line-height: 1.5; color: var(--soft); margin: 0; }
-.stuck-line { font-size: 16px; margin: 0 0 18px; }
 .strong { font-weight: 500; }
 
 /* ---------- controls ---------- */
@@ -103,8 +100,6 @@ button:active { opacity: .65; }
 .btn { display: flex; flex-direction: column; align-items: center; justify-content: center; min-height: 56px; padding: 6px 8px; border: 1.5px solid transparent; border-radius: 14px; background: var(--fill); font-weight: 700; line-height: 1.4; }
 .btn small { font-size: 13px; font-weight: 400; opacity: .82; }
 .btn.main { background: var(--ink); color: var(--on-ink); }
-.btn.locked { border: 1.5px dashed var(--soft); background: none; color: var(--soft); }
-.btn.locked small { opacity: 1; }
 .icon { width: 44px; margin-right: -10px; padding: 0; display: inline-grid; place-items: center; color: var(--soft); }
 svg { width: 24px; height: 24px; flex: none; }
 .text { padding: 0 8px; font-size: 15px; color: var(--soft); }
@@ -120,21 +115,27 @@ a { color: inherit; text-underline-offset: 3px; }
 
 .between { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 44px; }
 .between > * { margin: 0; }
-ul.checks { list-style: none; margin: 0; padding: 0; }
-ul.checks label { display: flex; align-items: center; gap: 12px; min-height: 46px; border-top: 1px solid var(--line); cursor: pointer; line-height: 1.45; }
-ul.checks input { width: 22px; height: 22px; margin: 0; flex: none; accent-color: var(--ink); }
+ul.words { list-style: none; margin: 8px 0 14px; padding: 0; display: flex; flex-wrap: wrap; gap: 8px; }
+ul.words li { padding: 6px 12px; border-radius: 10px; background: var(--fill); font-size: 15px; font-weight: 500; line-height: 1.5; }
+.segs { display: flex; gap: 6px; }
+.segs i { flex: 1; height: 5px; border-radius: 3px; background: var(--line); }
+.segs .on { background: var(--ink); }
+.segs .now { background: var(--mark); }
 
 .depth { display: flex; gap: 4px; }
 .depth i { width: 18px; height: 5px; border-radius: 3px; background: var(--line); }
 .depth .on { background: var(--ink); }
-.depth .now { background: var(--mark); }
-ul.past { list-style: none; margin: 14px 0 22px; padding: 0; display: grid; gap: 10px; font-size: 15px; line-height: 1.5; color: var(--soft); }
-ul.past li { display: flex; gap: 10px; }
-ul.past svg { width: 18px; height: 18px; margin-top: 2px; }
 .key { background: var(--fill); border-radius: 14px; padding: 14px 18px 16px; margin: 0 0 14px; font-size: 18px; line-height: 1.55; font-weight: 700; }
 .key small { display: block; font-size: 14px; color: var(--soft); font-weight: 400; margin-bottom: 4px; }
 
 /* ---------- study ---------- */
+
+.what { font-size: 18px; line-height: 1.55; font-weight: 700; margin: 0; }
+.learn { padding-top: 14px; padding-bottom: 14px; }
+.learn .meta { margin: 0; }
+.learn h1.small { font-size: 16px; font-weight: 500; color: var(--soft); margin: 0 0 8px; }
+.example { font-size: 16px; line-height: 1.55; margin: 0 0 4px; }
+.example small { display: block; font-size: 14px; font-weight: 700; color: var(--soft); }
 
 .part h2 { font-size: 19px; color: var(--ink); margin: 30px 0 8px; }
 h1.small + .part h2 { margin-top: 18px; }
@@ -190,8 +191,6 @@ button.line { width: 100%; padding: 8px 0; border-radius: 0; text-align: left; }
 .line .end i { width: 14px; }
 .line svg { width: 20px; height: 20px; }
 .notice { font-size: 15px; background: var(--fill); border-radius: 14px; padding: 14px 16px; margin: 0 0 18px; }
-.stepper { display: flex; align-items: center; gap: 14px; font-weight: 700; font-variant-numeric: tabular-nums; }
-.stepper button { width: 44px; font-size: 20px; background: var(--fill); }
 .seg { display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px; margin: 0 0 8px; padding: 4px; border: 0; border-radius: 14px; background: var(--fill); }
 .seg label { position: relative; display: grid; place-items: center; min-height: 44px; border-radius: 10px; font-size: 15px; font-weight: 700; color: var(--soft); cursor: pointer; }
 .seg input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: pointer; }

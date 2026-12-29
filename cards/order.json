@@ -1,11 +1,28 @@
 {
   "total": 104,
-  "files": ["network", "os", "db", "ds", "java", "spring"],
+  "files": [
+    "network",
+    "os",
+    "db",
+    "ds",
+    "java",
+    "spring"
+  ],
   "order": [
-    "net-tcp-udp", "os-process-thread", "java-jvm",
-    "db-index", "ds-array-linkedlist", "java-oop",
-    "net-handshake", "java-collections", "spring-di",
-    "db-transaction", "os-context-switch", "spring-bean",
-    "net-https", "ds-hash", "java-gc"
+    "net-tcp-udp",
+    "os-process-thread",
+    "db-index",
+    "java-jvm",
+    "db-transaction",
+    "spring-di",
+    "java-gc",
+    "net-handshake",
+    "java-collections",
+    "spring-bean",
+    "net-https",
+    "java-oop",
+    "ds-hash",
+    "os-context-switch",
+    "ds-array-linkedlist"
   ]
 }

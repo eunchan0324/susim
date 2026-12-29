@@ -1,15 +1,17 @@
-import * as srs from './srs.js';
-import { createCharacter } from './character.js';
+import * as srs from './srs.js?v=2';
+import { createCharacter } from './character.js?v=2';
 
-const KEY = 'cs-card'; // kept from before the app was named 수심, so saved progress still loads
+const KEY = 'susim';
+const OLD_KEY = 'cs-card'; // the first version's record: read once, then left untouched
 const root = document.getElementById('app');
 let deck = null;      // { order, total, byId }
 let state = null;
 let view = { name: 'today' };  // today | progress | settings | peek; not saved, so reopening always lands on today's card
 let undo = null;      // one step back, in memory only
-let shownAt = Date.now();
+let shownAt = Date.now(); // when the current screen appeared, for the time spent
 let ticking = null;
 let mascot = null;
+let sinking = false;  // the day was finished just now
 
 // ---------- small helpers ----------
 
@@ -49,7 +51,7 @@ function toast(text) {
 }
 
 const btn = (label, onclick, cls = '', sub = '') => h('button', { type: 'button', class: `btn ${cls}`, onclick }, label, sub && h('small', {}, sub));
-const show = (v) => { view = v; render(); };
+const show = (v) => { lap(); view = v; render(); };
 const today = () => srs.dayKey();
 const card = (id) => deck.byId.get(id);
 const item = () => state.session.queue[state.session.pos];
@@ -63,12 +65,15 @@ function save() {
 
 function load() {
   const text = localStorage.getItem(KEY);
-  if (!text) return srs.newState();
   try {
+    if (!text) {
+      const old = JSON.parse(localStorage.getItem(OLD_KEY));
+      return old?.version === 1 && old.cards ? srs.migrate(old) : srs.newState();
+    }
     const s = JSON.parse(text);
-    if (s?.version === 1 && s.cards && s.settings) return s;
+    if (s?.version === 2 && s.cards && s.settings && s.days) return s;
   } catch { /* fall through */ }
-  localStorage.setItem(`${KEY}-broken`, text);
+  if (text) localStorage.setItem(`${KEY}-broken`, text);
   return srs.newState();
 }
 
@@ -84,7 +89,16 @@ function ensureSession() {
 
 // ---------- actions ----------
 
+// Add the time on this screen to today's total. A screen left open counts for three minutes at most.
+function lap() {
+  const s = state.session;
+  const now = Date.now();
+  if (s.started && s.pos < s.queue.length) s.spent += Math.min(now - shownAt, 180000);
+  shownAt = now;
+}
+
 function go(patch) {
+  lap();
   Object.assign(state.session, patch);
   save();
   render();
@@ -92,67 +106,62 @@ function go(patch) {
 
 function remember() {
   const { id } = item();
-  undo = { id, card: state.cards[id] ? structuredClone(state.cards[id]) : null, session: structuredClone(state.session) };
+  undo = structuredClone({ id, card: state.cards[id] ?? null, session: state.session, days: state.days });
 }
 
 function doUndo() {
   if (undo.card) state.cards[undo.id] = undo.card; else delete state.cards[undo.id];
   state.session = undo.session;
+  state.days = undo.days;
   undo = null;
   save();
   render();
-  toast('방금 한 채점을 되돌렸어요.');
+  toast('방금 한 것을 되돌렸어요.');
 }
 
 function nextCard() {
-  go({ pos: state.session.pos + 1, phase: 'question', checks: [], follow: 0 });
+  lap();
+  const s = state.session;
+  const pos = s.pos + 1;
+  const fresh = pos >= s.queue.length && !state.days[s.date];
+  if (fresh) srs.finishDay(state, s.date, s.queue.filter((q) => q.kind !== 'extra').length, Math.round(s.spent / 1000));
+  sinking = fresh;
+  go({ pos, phase: srs.firstPhase(s.queue[pos]) });
+  sinking = false;
+}
+
+function finishLearning() {
+  remember();
+  state.firstDay ??= today();
+  state.cards[item().id] = srs.learnCard(today(), state.cards[item().id]);
+  nextCard();
 }
 
 function grade(result) {
   remember();
-  const { id, kind } = item();
-  const before = state.cards[id] ?? null;
-  const t = today();
-  state.firstDay ??= t;
-  if (kind === 'retry') state.cards[id] = srs.gradeRetry(before, result, t);
-  else {
-    state.cards[id] = srs.gradeCard(before, result, t);
-    if (result === 'again') state.session.queue.push({ id, kind: 'retry' });
-  }
-  if (result === 'again') return go({ phase: 'study' });
-  if (result === 'hard') return nextCard();
-  const full = kind === 'review' && srs.isFullRun(before, result);
-  const start = srs.followStart(state.cards[id], card(id).follow.length, full);
-  if (start == null) return nextCard();
-  go({ phase: 'follow', follow: start });
-}
-
-function gradeFollow(result) {
-  remember();
-  const { id } = item();
-  const r = srs.gradeFollow(state.cards[id], state.session.follow, result, card(id).follow.length);
-  state.cards[id] = r.card;
-  if (result === 'blocked') { nextCard(); toast('다음 복습 때 이어서 물어볼게요.'); return; }
-  if (r.nextIndex == null) { nextCard(); toast('준비된 꼬리질문에 모두 답했어요.'); return; }
-  go({ phase: 'follow', follow: r.nextIndex });
+  const { id, kind, follow } = item();
+  state.cards[id] = kind === 'extra' ? srs.gradeExtra(state.cards[id], follow, result, today()) : srs.gradeCard(state.cards[id], result, today());
+  const sure = kind !== 'extra' && state.cards[id].sure;
+  nextCard();
+  if (sure) toast(`${card(id).title}, 이제 확실해요.`);
 }
 
 // ---------- shared pieces ----------
 
-const KIND = { new: '새 질문', review: '복습', retry: '한 번 더' };
+const KIND = { new: '새 개념', review: '복습', extra: '하나 더' };
+const followOf = ({ id, kind, follow }) => (kind === 'extra' ? follow : srs.askedFollow(state.cards[id])); // null: the main question
 
-// On a card: the way home, which part of today this is, and undo. Everything else lives on the home screen.
+// On a card: the way home, what this card is, undo, and one bar per card so the end is always in sight.
 function cardHeader() {
   const { queue, pos } = state.session;
-  const { kind } = queue[pos];
-  const nth = queue.slice(0, pos + 1).filter((q) => q.kind === kind).length;
-  const all = queue.filter((q) => q.kind === kind).length;
+  const daily = queue.filter((q) => q.kind !== 'extra').length;
   return h('header', {},
     h('div', { class: 'bar' },
       h('button', { type: 'button', class: 'back', onclick: () => go({ started: false }) }, icon('back'), '홈'),
-      h('span', { class: 'where' }, `${KIND[kind]} ${nth} / ${all}`),
+      h('span', { class: 'where' }, state.cards[queue[pos].id]?.relearn ? '다시 배우기' : KIND[queue[pos].kind]),
       undoButton()),
-    h('div', { class: 'track' }, h('div', { style: `width:${(pos / queue.length) * 100}%` })));
+    pos < daily && h('div', { class: 'segs', role: 'img', 'aria-label': `오늘 ${daily}장 중 ${pos + 1}번째` },
+      Array.from({ length: daily }, (_, i) => h('i', { class: i < pos ? 'on' : i === pos ? 'now' : '' }))));
 }
 
 const undoButton = () => undo && h('button', { type: 'button', class: 'text', onclick: doUndo }, '되돌리기');
@@ -170,13 +179,34 @@ function subHeader(title, back = { name: 'today' }) {
 const foot = (cls, above, ...buttons) => h('footer', {}, above, h('div', { class: `row ${cls}` }, buttons));
 const character = (mood) => h('canvas', { class: 'mascot', 'data-mood': mood, 'aria-hidden': 'true' });
 const answerText = (c) => c.answer.map((t) => h('p', {}, t));
-const depth = (n, total, now = -1) => h('span', { class: 'depth', 'aria-hidden': 'true' },
-  Array.from({ length: total }, (_, i) => h('i', { class: i === now ? 'now' : i < n ? 'on' : '' })));
+const depth = (n, total) => h('span', { class: 'depth', 'aria-hidden': 'true' }, Array.from({ length: total }, (_, i) => h('i', { class: i < n ? 'on' : '' })));
+const niceTime = (sec) => [sec >= 60 && `${Math.floor(sec / 60)}분`, sec % 60 > 0 && `${sec % 60}초`].filter(Boolean).join(' ');
 
 function planText(when, { fresh, review }) {
-  const plan = [fresh && `새 질문 ${fresh}개`, review && `복습 ${review}개`].filter(Boolean).join(', ');
-  return plan && `${when} ${plan}예요.`;
+  const plan = [review && `복습 ${review}장`, fresh && `새 개념 ${fresh}개`].filter(Boolean).join(', ');
+  return plan && `${when} ${plan}${fresh ? '예요' : '이에요'}.`;
 }
+
+// The depth counts up by one day's worth, only right after finishing.
+function meterCount(deep) {
+  const out = h('span', {}, String(deep));
+  if (!sinking || matchMedia('(prefers-reduced-motion: reduce)').matches) return out;
+  const from = Date.now();
+  ticking = setInterval(() => {
+    const t = Math.min(1, (Date.now() - from) / 900);
+    out.textContent = String(Math.round(deep - srs.METERS * (1 - t) ** 2));
+    if (t === 1) clearInterval(ticking);
+  }, 40);
+  out.textContent = String(deep - srs.METERS);
+  return out;
+}
+
+// Everything the three reviews will ask, on one screen.
+const briefBody = ({ brief }) => [
+  h('p', { class: 'what' }, brief.what),
+  h('ol', { class: 'steps' }, brief.points.map(([t, d]) => h('li', {}, h('b', {}, t), h('span', {}, d)))),
+  h('p', { class: 'example' }, h('small', {}, '예를 들면'), brief.example),
+];
 
 // One part of an explanation: text, then new words, code or numbered steps, then what follows from them.
 function studySection({ h: title, p = [], terms, code, steps, after = [] }) {
@@ -191,7 +221,6 @@ function studySection({ h: title, p = [], terms, code, steps, after = [] }) {
 function studyBody(c) {
   const { sections, table, pitfall } = c.study;
   return [
-    h('h1', { class: 'small' }, c.title),
     sections.map(studySection),
     table && [h('h2', {}, '한눈에 비교'), h('table', {},
       h('thead', {}, h('tr', {}, table.head.map((t) => h('th', { scope: 'col' }, t)))),
@@ -212,6 +241,9 @@ function safariNotice() {
   return h('p', { class: 'notice' }, '먼저 공유 버튼에서 "홈 화면에 추가"를 눌러 주세요. Safari와 홈 화면 앱은 기록이 따로 저장돼요.');
 }
 
+const peekBody = (c, open) => [h('h1', { class: 'small' }, c.title), briefBody(c),
+  h('details', { class: 'full', open }, h('summary', {}, '더 자세한 설명'), h('div', {}, studyBody(c)))];
+
 // How far the 104 cards have come: one bar and its legend.
 function totals() {
   const { sure, learning } = srs.summary(state, deck.order);
@@ -224,8 +256,6 @@ function totals() {
   ];
 }
 
-const stuckQuestion = ({ id, follow }) => (follow == null ? card(id).question : card(id).follow[follow]?.q ?? card(id).question);
-
 // ---------- screens ----------
 
 const GOAL = 30; // seconds; a target to speak within, never a limit
@@ -234,27 +264,59 @@ const screens = {
   // Shown before today's first card, and whenever the user leaves a card. The card waits where it was.
   home() {
     const { queue, pos, phase } = state.session;
-    const begun = pos > 0 || phase !== 'question';
-    const count = (kind) => queue.filter((q) => q.kind === kind).length;
-    const [stuck] = srs.stuckList(state, deck.order);
-    const when = stuck && { [today()]: '오늘', [srs.addDays(today(), -1)]: '어제' }[stuck.day];
+    const begun = pos > 0 || phase !== srs.firstPhase(queue[0]);
+    const left = queue.slice(pos);
+    const fresh = left.find((q) => q.kind === 'new');
+    const daily = left.some((q) => q.kind !== 'extra');
+    const deep = srs.meters(state);
     return [
       h('main', { class: 'start' }, safariNotice(), character('idle'),
-        h('h1', {}, `${srs.dayNumber(state, today())}일째`),
-        begun
-          ? [h('p', { class: 'muted' }, `오늘 카드 ${queue.length}개 중 ${pos}개를 했어요.`),
-            h('div', { class: 'track thick', 'aria-hidden': 'true' }, h('div', { style: `width:${(pos / queue.length) * 100}%` }))]
-          : h('p', { class: 'muted' }, planText('오늘은', { fresh: count('new'), review: count('review') })),
-        stuck
-          ? [h('h2', {}, `${when ?? '지난번에'} 막힌 질문`), h('p', { class: 'strong' }, stuckQuestion(stuck))]
-          : !state.firstDay && [h('h2', {}, '이렇게 해요'), h('p', {}, '질문을 보고 소리 내어 답한 다음, 답을 열어 스스로 채점해요.')]),
+        h('p', { class: 'meta' }, `${srs.dayNumber(state, today())}일째${deep ? ` · 수심 ${deep}m` : ''}`),
+        h('h1', {}, begun ? `${left.length}장 남았어요` : `오늘 ${left.length}장, 약 ${srs.minutes(left)}분`),
+        daily && h('p', { class: 'muted' }, `${begun ? `약 ${srs.minutes(left)}분이면 끝나고, ` : ''}마치면 수심 ${deep + srs.METERS}m로 내려가요.`),
+        fresh ? [h('h2', {}, '오늘 배울 것'), h('p', { class: 'strong' }, card(fresh.id).question)]
+          : daily && [h('h2', {}, '오늘은 복습만 해요'), h('p', { class: 'strong' }, left.map((q) => card(q.id).title).join(', '))],
+        !state.firstDay && [h('h2', {}, '이렇게 해요'), h('p', {}, '한 화면을 읽고, 가린 다음 말해봐요. 내일부터는 배운 것을 짧게 복습해요.')]),
       foot('', null, btn(begun ? '이어하기' : '시작하기', () => go({ started: true }), 'main')),
     ];
   },
 
-  question() {
-    const { id, kind } = item();
+  // A new card: read one screen, hide it, say it, compare.
+  learn() {
+    const { id } = item();
     const c = card(id);
+    return [
+      h('main', { class: 'learn' }, h('p', { class: 'meta' }, c.topic), h('h1', { class: 'small' }, c.question), briefBody(c),
+        h('button', { type: 'button', class: 'link', onclick: () => show({ name: 'peek', id, open: true }) }, '더 자세한 설명')),
+      foot('', null, btn('가리고 말해보기', () => go({ phase: 'recall' }), 'main')),
+    ];
+  },
+
+  recall() {
+    const c = card(item().id);
+    return [
+      h('main', { class: 'ask' }, h('p', { class: 'meta' }, c.topic), h('h1', {}, c.question),
+        h('p', { class: 'muted', style: 'margin-top:12px' }, '방금 본 내용을 내 말로 말해보세요.')),
+      foot('lead', null, btn('다시 보기', () => go({ phase: 'learn' })), btn('답 보기', () => go({ phase: 'recallAnswer' }), 'main')),
+    ];
+  },
+
+  recallAnswer() {
+    const { queue, pos } = state.session;
+    const c = card(item().id);
+    return [
+      h('main', {}, h('h1', { class: 'small' }, c.question), answerText(c),
+        h('p', { class: 'muted' }, '면접에서는 이렇게 말하면 돼요. 외우지 않아도 괜찮아요. 내일 짧게 다시 물어볼게요.')),
+      foot('lead', null, btn('다시 보기', () => go({ phase: 'learn' })), btn(pos + 1 < queue.length ? '다음' : '오늘 끝내기', finishLearning, 'main')),
+    ];
+  },
+
+  // A review, or "하나 더": one question, two buttons.
+  question() {
+    const c = card(item().id);
+    const f = followOf(item());
+    const next = btn('답 보기', () => go({ phase: 'answer' }), 'main');
+    if (f != null) return [h('main', { class: 'ask' }, h('p', { class: 'meta' }, `${c.topic} · ${c.title}`), h('h1', { class: 'ask' }, c.follow[f].q)), foot('', null, next)];
     const time = h('span', {}, '0초');
     const fill = h('div');
     ticking = setInterval(() => {
@@ -263,118 +325,53 @@ const screens = {
       fill.style.width = `${Math.min(100, (s / GOAL) * 100)}%`;
     }, 1000);
     return [
-      h('main', { class: 'ask' }, h('p', { class: 'meta' }, c.topic), h('h1', {}, c.question)),
-      foot(kind === 'new' ? 'lead' : '', h('div', { class: 'timer', 'aria-hidden': 'true' }, h('div', { class: 'track' }, fill), h('p', {}, time, h('span', {}, `목표 ${GOAL}초`))),
-        kind === 'new' && btn('먼저 배우기', () => grade('again')), // same schedule as 모름, without guessing first
-        btn('답 보기', () => go({ phase: 'answer', checks: [] }), 'main')),
+      h('main', { class: 'ask' }, h('p', { class: 'meta' }, `${c.topic} · 마지막 확인`), h('h1', {}, c.question)),
+      foot('', h('div', { class: 'timer', 'aria-hidden': 'true' }, h('div', { class: 'track' }, fill), h('p', {}, time, h('span', {}, `목표 ${GOAL}초`))), next),
     ];
   },
 
   answer() {
     const { id, kind } = item();
     const c = card(id);
-    const s = state.session;
-    const retry = kind === 'retry'; // practice only: it comes back tomorrow whatever is pressed
-    const days = srs.goodDays(state.cards[id] ?? null, today());
-    const later = retry || days === 1 ? '내일 다시' : days ? `${days}일 뒤` : '복습 끝';
-    const sub = h('small', {});
-    const good = btn('설명 가능', () => {
-      if (s.checks.length < c.keywords.length) return toast('말한 것을 모두 체크하면 누를 수 있어요.');
-      grade('good');
-    });
-    good.append(sub);
-    const sync = () => {
-      const open = s.checks.length === c.keywords.length;
-      good.className = `btn ${open ? 'main' : 'locked'}`;
-      good.setAttribute('aria-disabled', String(!open));
-      sub.textContent = open ? later : `${s.checks.length} / ${c.keywords.length} 체크`;
-    };
-    sync();
+    const f = followOf(item());
+    const extra = kind === 'extra';
+    const days = extra ? 0 : srs.goodDays(state.cards[id], today());
     return [
       h('main', {},
-        h('h1', { class: 'small' }, c.question), answerText(c),
-        h('div', { class: 'between' }, h('h2', {}, '내가 말한 것'),
-          h('button', { type: 'button', class: 'link', onclick: () => show({ name: 'peek', id }) }, '공부하기')),
-        h('ul', { class: 'checks' }, c.keywords.map((k, i) => {
-          const box = h('input', { type: 'checkbox', onchange: () => {
-            s.checks = box.checked ? [...s.checks, i] : s.checks.filter((x) => x !== i);
-            save(); sync();
-          } });
-          box.checked = s.checks.includes(i);
-          return h('li', {}, h('label', {}, box, h('span', {}, k)));
-        }))),
-      foot('grade', null, btn('모름', () => grade('again'), '', retry ? '내일 다시' : '오늘 다시'), btn('애매함', () => grade('hard'), '', '내일 다시'), good),
-    ];
-  },
-
-  study() {
-    return [h('main', {}, studyBody(card(item().id))), foot('', null, btn('가리고 다시 말해보기', () => go({ phase: 'recall' }), 'main'))];
-  },
-
-  recall() {
-    const c = card(item().id);
-    return [
-      h('main', { class: 'ask' }, h('p', { class: 'meta' }, `${c.topic} · 다시 말해보기`), h('h1', {}, c.question),
-        h('p', { class: 'muted', style: 'margin-top:12px' }, '방금 본 내용을 내 말로 말해보세요.')),
-      foot('lead', null, btn('설명 보기', () => go({ phase: 'study' })), btn('답 보기', () => go({ phase: 'recallAnswer' }), 'main')),
-    ];
-  },
-
-  recallAnswer() {
-    const { id, kind } = item();
-    const c = card(id);
-    return [
-      h('main', {}, h('h1', { class: 'small' }, c.question), answerText(c),
-        h('p', { class: 'muted' }, kind === 'retry' ? '내일 복습에서 다시 만나요.' : '오늘 마지막에 한 번 더 나와요.')),
-      foot('lead', null, btn('설명 보기', () => go({ phase: 'study' })), btn('다음 카드', nextCard, 'main')),
-    ];
-  },
-
-  follow() {
-    const c = card(item().id);
-    const i = state.session.follow;
-    return [
-      h('main', {}, followTop(c, i),
-        i > 0 ? h('ul', { class: 'past', 'aria-label': '앞에서 답한 질문' }, c.follow.slice(0, i).map((f) => h('li', {}, icon('check'), h('span', {}, f.q)))) : h('div', { style: 'height:22px' }),
-        h('h1', { class: 'ask' }, c.follow[i].q)),
-      foot('lead', [h('p', { class: 'hint' }, '막히면 이렇게 말해보세요'), h('p', { class: 'stuck-line' }, '여기까지는 알고, 그다음은 이렇게 추측합니다.')],
-        btn('여기까지', nextCard), btn('답 보기', () => go({ phase: 'followAnswer' }), 'main')),
-    ];
-  },
-
-  followAnswer() {
-    const c = card(item().id);
-    const i = state.session.follow;
-    const f = c.follow[i];
-    return [
-      h('main', {}, followTop(c, i), h('h1', { class: 'small', style: 'margin-top:6px' }, f.q),
-        h('p', { class: 'key' }, h('small', {}, '이걸 말했으면 답함'), f.key), h('p', {}, f.a),
-        h('h2', {}, '왜 그럴까'), h('p', {}, f.why)),
-      foot('', null, btn('막힘', () => gradeFollow('blocked'), '', '다음 복습 때 다시'),
-        btn('답함', () => gradeFollow('answered'), '', i + 1 < c.follow.length ? '더 깊은 질문으로' : '마지막 질문')),
+        f == null
+          ? [h('h1', { class: 'small' }, c.question), answerText(c), h('h2', {}, '이 말이 들어갔나요?'), h('ul', { class: 'words' }, c.keywords.map((k) => h('li', {}, k)))]
+          : [h('h1', { class: 'small' }, c.follow[f].q), h('p', { class: 'key' }, h('small', {}, '이걸 말했으면 됐어요'), c.follow[f].key), h('p', {}, c.follow[f].a)],
+        h('button', { type: 'button', class: 'link', onclick: () => show({ name: 'peek', id }) }, '개념 다시 보기')),
+      foot('', null, btn('막힘', () => grade('again'), '', extra ? '다음에 다시' : '내일 다시'),
+        btn('말했음', () => grade('good'), '', extra ? '한 단계 깊게' : days ? `${days}일 뒤에` : '확실함')),
     ];
   },
 
   done() {
-    const empty = state.session.queue.length === 0;
+    const t = today();
+    const { queue } = state.session;
+    const day = state.days[t];
+    const empty = !day && queue.length === 0 && !srs.studyDays(state)[t];
     const base = state.lastBackup ?? state.firstDay;
-    const needBackup = base && srs.addDays(base, 7) <= today();
-    const stuck = srs.stuckList(state, deck.order).slice(0, 5);
+    const needBackup = base && srs.addDays(base, 7) <= t;
+    const stuck = srs.stuckOn(state, deck.order, t);
+    const extra = srs.pickExtra(state, deck.order, t, (id) => card(id).follow.length);
+    const deep = srs.meters(state);
     return [
       h('main', { class: 'done' }, character(empty ? 'rest' : 'happy'),
-        h('h1', {}, empty ? '오늘은 할 카드가 없어요' : '오늘 분량 끝'),
-        h('p', { class: 'muted' }, planText('내일은', srs.preview(state, deck.order, today())) || '내일은 쉬어도 돼요.'),
+        empty ? h('h1', {}, '오늘은 할 카드가 없어요') : [h('p', { class: 'meta' }, '오늘 끝'), h('h1', {}, '수심 ', meterCount(deep), 'm')],
+        day?.sec > 0 && h('p', { class: 'muted' }, `${day.cards}장, ${niceTime(day.sec)} 걸렸어요.`),
+        h('p', { class: 'muted' }, planText('내일은', srs.preview(state, deck.order, t)) || '내일은 쉬어도 돼요.'),
+        srs.summary(state, deck.order).unseen === 0 && h('p', { class: 'muted' }, `지금 준비된 카드 ${deck.order.length}개를 모두 배웠어요. 새 카드가 추가되면 이어서 나와요.`),
         needBackup && h('p', { class: 'notice', style: 'margin-top:14px' }, `${state.lastBackup ? '백업한 지 7일이 지났어요.' : '아직 백업하지 않았어요.'} 설정에서 진도를 저장해 두세요.`),
-        totals(),
-        srs.summary(state, deck.order).unseen === 0 && h('p', { class: 'muted', style: 'margin-top:12px' }, `지금 준비된 카드 ${deck.order.length}개를 모두 봤어요.`),
-        stuck.length > 0 && [h('h2', {}, '막힌 질문 다시 보기'), stuck.map((x) => h('button', { type: 'button', class: 'line', onclick: () => show({ name: 'peek', id: x.id }) },
-          h('span', { class: 'strong' }, h('small', {}, card(x.id).title), stuckQuestion(x)), icon('next')))]),
-      foot('', null, btn('내 진도 보기', () => show({ name: 'progress' }))),
+        stuck.length > 0 && [h('h2', {}, '오늘 막힌 질문'), stuck.map(({ id, follow }) => h('button', { type: 'button', class: 'line', onclick: () => show({ name: 'peek', id }) },
+          h('span', { class: 'strong' }, h('small', {}, card(id).title), follow == null ? card(id).question : card(id).follow[follow].q), icon('next')))]),
+      foot('', null, extra
+        ? btn('하나 더', () => { queue.push(extra); go({ started: true, phase: 'question' }); }, '', `${card(extra.id).title}, 더 깊은 질문`)
+        : btn('내 진도 보기', () => show({ name: 'progress' }))),
     ];
   },
 };
-
-const followTop = (c, i) => h('div', { class: 'between' }, h('p', { class: 'meta' }, `${c.title} · 꼬리질문 ${i + 1} / ${c.follow.length}`), depth(i, c.follow.length, i));
 
 const THEME_NAMES = { auto: '자동', light: '라이트', dark: '다크' };
 
@@ -388,8 +385,6 @@ function applyTheme() {
 }
 
 function settingsScreen() {
-  const n = state.settings.newPerDay;
-  const setN = (v) => { state.settings.newPerDay = Math.min(5, Math.max(1, v)); save(); render(); };
   const pending = view.pending;
   const source = (href, text) => h('a', { href, target: '_blank', rel: 'noopener' }, text);
   return [
@@ -399,11 +394,6 @@ function settingsScreen() {
       h('div', { class: 'seg', role: 'radiogroup', 'aria-labelledby': 'theme-title' }, srs.THEMES.map((t) => h('label', {},
         h('input', { type: 'radio', name: 'theme', value: t, checked: (state.settings.theme ?? 'auto') === t, onchange: () => { state.settings.theme = t; save(); applyTheme(); } }), THEME_NAMES[t]))),
       h('p', { class: 'hint' }, '자동은 아이폰 설정을 따라가요.'),
-      h('h2', {}, '공부'),
-      h('div', { class: 'line' }, h('span', {}, '하루 새 질문', h('small', {}, '바꾼 개수는 내일부터 적용돼요')),
-        h('span', { class: 'stepper' },
-          h('button', { type: 'button', 'aria-label': '줄이기', onclick: () => setN(n - 1) }, '−'), h('span', { 'aria-live': 'polite' }, String(n)),
-          h('button', { type: 'button', 'aria-label': '늘리기', onclick: () => setN(n + 1) }, '+'))),
       h('h2', {}, '기록'),
       h('div', { class: 'line' }, h('span', {}, '진도 백업', h('small', {}, state.lastBackup ? `마지막 백업 ${niceDay(state.lastBackup)}` : '아직 백업하지 않았어요')),
         h('button', { type: 'button', class: 'act', onclick: backup }, '저장')),
@@ -423,6 +413,7 @@ const niceDay = (key) => `${Number(key.slice(5, 7))}월 ${Number(key.slice(8))}�
 
 function whenText(c, t) {
   if (c.done) return '복습 끝';
+  if (c.relearn) return '곧 다시 배워요';
   if (c.due <= t) return '오늘 복습';
   return c.due === srs.addDays(t, 1) ? '내일 복습' : `${niceDay(c.due)} 복습`;
 }
@@ -430,6 +421,7 @@ function whenText(c, t) {
 function progressScreen() {
   const t = today();
   const days = srs.studyDays(state);
+  const average = srs.averageTime(state);
   const recent = Array.from({ length: 14 }, (_, i) => srs.addDays(t, i - 13));
   const most = Math.max(1, ...recent.map((d) => days[d] ?? 0));
   const reached = (id) => (state.cards[id].next ?? 0) / card(id).follow.length;
@@ -438,14 +430,15 @@ function progressScreen() {
   return [
     subHeader('내 진도'),
     h('main', {},
-      h('h1', {}, `${srs.dayNumber(state, t)}일째`),
-      h('p', { class: 'meta' }, state.firstDay ? `${niceDay(state.firstDay)}에 시작했어요. 쉰 날은 세지 않아요.` : '첫 카드를 채점하면 기록이 시작돼요.'),
+      h('h1', {}, `수심 ${srs.meters(state)}m`),
+      h('p', { class: 'meta' }, state.firstDay ? `${srs.dayNumber(state, t)}일째예요. 하루를 마칠 때마다 ${srs.METERS}m씩 내려가고, 쉬어도 줄지 않아요.` : '첫 카드를 배우면 기록이 시작돼요.'),
       totals(),
-      h('p', { class: 'hint', style: 'margin-top:8px' }, '확실함은 14일 간격 복습까지 통과한 카드예요.'),
+      h('p', { class: 'hint', style: 'margin-top:8px' }, '확실함은 배운 지 15일쯤 뒤에도 30초로 설명한 카드예요.'),
       h('h2', {}, '최근 2주, 하루에 푼 카드'),
       h('ol', { class: 'days' }, recent.map((d) => h('li', { class: `${days[d] ? 'on' : ''}${d === t ? ' now' : ''}`, 'aria-label': `${niceDay(d)}, ${days[d] ? `카드 ${days[d]}개` : '공부 안 함'}` },
         days[d] ? String(days[d]) : '·', h('i', { style: `height:${days[d] ? Math.round((days[d] / most) * 44) : 2}px` })))),
       h('p', { class: 'hint between', style: 'min-height:0' }, h('span', {}, niceDay(recent[0])), h('span', {}, '오늘')),
+      average && h('p', { class: 'hint', style: 'margin-top:8px' }, `최근에는 하루 평균 ${niceTime(average)} 걸렸어요.`),
       seen.length > 0 && [h('h2', {}, '얕은 카드부터'), seen.map((id) => {
         const c = state.cards[id];
         const total = card(id).follow.length;
@@ -502,18 +495,18 @@ function restore() {
 
 function render() {
   clearInterval(ticking);
+  shownAt = Date.now();
   mascot?.destroy();
   mascot = null;
   document.querySelector('.toast')?.remove();
   let parts;
   if (view.name === 'settings') parts = settingsScreen();
   else if (view.name === 'progress') parts = progressScreen();
-  else if (view.name === 'peek') parts = [subHeader('공부하기', view.back), h('main', {}, studyBody(card(view.id)))];
+  else if (view.name === 'peek') parts = [subHeader('공부하기', view.back), h('main', {}, peekBody(card(view.id), view.open))];
   else {
     const s = state.session;
     const phase = s.pos >= s.queue.length ? 'done' : !s.started ? 'home' : s.phase;
     if (!screens[phase]) return nextCard(); // a screen that an older version saved
-    shownAt = Date.now();
     parts = [phase === 'home' || phase === 'done' ? homeHeader(phase === 'done') : cardHeader(), ...screens[phase]()];
   }
   root.replaceChildren(...parts);
@@ -543,7 +536,8 @@ async function start() {
   render();
   navigator.storage?.persist?.().catch(() => {});
   document.addEventListener('visibilitychange', () => {
-    if (document.hidden) return;
+    if (document.hidden) { lap(); save(); return; }
+    shownAt = Date.now();
     if (ensureSession()) show({ name: 'today' });
     else if (mascot?.lost()) render(); // iOS may drop the drawing while the app is in the background
   });

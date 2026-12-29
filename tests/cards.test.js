@@ -12,10 +12,13 @@ test('순서 목록과 카드가 정확히 맞는다', () => {
   assert.deepEqual([...deck.order].sort(), [...byId.keys()].sort());
 });
 
-test('하루 3개는 서로 다른 분야다', () => {
-  for (let i = 0; i < deck.order.length; i += 3) {
-    const topics = deck.order.slice(i, i + 3).map((id) => byId.get(id).topic);
-    assert.equal(new Set(topics).size, topics.length, topics.join());
+test('이틀 연속으로 같은 분야를 배우지 않는다', () => {
+  for (let i = 1; i < deck.order.length; i++) assert.notEqual(byId.get(deck.order[i]).topic, byId.get(deck.order[i - 1]).topic, deck.order[i]);
+});
+
+test('먼저 알아야 하는 카드가 앞에 온다', () => {
+  for (const [a, b] of [['net-tcp-udp', 'net-handshake'], ['net-tcp-udp', 'net-https'], ['os-process-thread', 'os-context-switch'], ['java-jvm', 'java-gc'], ['spring-di', 'spring-bean']]) {
+    assert.ok(deck.order.indexOf(a) < deck.order.indexOf(b), `${a} → ${b}`);
   }
 });
 
@@ -24,6 +27,12 @@ for (const c of cards) {
     for (const k of ['topic', 'title', 'question']) assert.ok(c[k]?.trim(), k);
     assert.ok(c.answer.length >= 3 && c.answer.length <= 5);
     assert.ok(c.keywords.length >= 3 && c.keywords.length <= 5);
+    // the daily card has to fit on one phone screen
+    assert.equal(c.brief.points.length, 3);
+    for (const pair of c.brief.points) assert.ok(pair.length === 2 && pair.every((x) => x.trim()));
+    assert.ok(c.brief.what.trim() && c.brief.example.trim());
+    const size = [c.brief.what, c.brief.example, ...c.brief.points.flat()].join('').length;
+    assert.ok(size <= 340, `요약이 너무 길어요: ${size}자`);
     assert.ok(c.study.pitfall?.trim());
     assert.ok(c.study.sections.length >= 3);
     assert.equal(c.study.sections[0].h, '먼저 알아둘 말');
