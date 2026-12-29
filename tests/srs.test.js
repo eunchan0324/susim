@@ -209,7 +209,7 @@ test('예전 기록을 옮겨도 카드, 날짜, 기록이 그대로 남는다',
 
 test('예전에 설명하지 못한 카드는 복습 대신 하루 한 장씩 다시 배운다', () => {
   const st = s.migrate(old);
-  const order = ['e', 'a', 'b', 'c', 'd'];
+  const order = ['a', 'e', 'b', 'c', 'd'];
   const day = '2026-12-29';
   assert.deepEqual(s.buildSession(st, order, day).queue, [{ id: 'b', kind: 'review' }, { id: 'a', kind: 'new' }]);
   st.cards.a = s.learnCard(day, st.cards.a);
@@ -218,6 +218,19 @@ test('예전에 설명하지 못한 카드는 복습 대신 하루 한 장씩 �
   assert.equal(st.cards.a.log.length, 4);
   assert.deepEqual(s.buildSession(st, order, day).queue.map((q) => q.id), ['b']);
   assert.ok(s.buildSession(st, order, '2026-12-30').queue.some((q) => q.id === 'e' && q.kind === 'new'));
+});
+
+test('다시 배울 카드도 배우는 순서를 앞지르지 않는다', () => {
+  const st = s.newState();
+  st.cards.c = { ...s.learnCard('2026-12-22'), relearn: true };
+  const fresh = (day) => s.buildSession(st, ['a', 'b', 'c', 'd'], day).queue.find((q) => q.kind === 'new').id;
+  assert.equal(fresh('2026-12-29'), 'a');
+  st.cards.a = s.learnCard('2026-12-29');
+  assert.equal(fresh('2026-12-30'), 'b');
+  st.cards.b = s.learnCard('2026-12-30');
+  assert.equal(fresh('2026-12-31'), 'c');
+  st.cards.c = s.learnCard('2026-12-31', st.cards.c);
+  assert.equal(fresh('2027-01-01'), 'd');
 });
 
 test('백업은 그대로 복원되고, 예전 백업도 읽는다', () => {

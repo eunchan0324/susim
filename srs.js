@@ -42,7 +42,7 @@ export function pickLab(state, order, hasLab) {
 
 // ---------- one card ----------
 // { stage, due, rewait, sure, done, next, blocked, last, log }
-// relearn: only on cards from version 1 that were never explained; they are taught again, one a day.
+// relearn: only on cards from version 1 that were never explained; they are taught again when their turn in the order comes.
 // next: how many follow-up questions were answered in a row. blocked: the deep one that was missed, or null.
 
 export function learnCard(today, before) {
@@ -104,7 +104,7 @@ export function buildSession(state, order, today) {
     .slice(0, slots)
     .map((id) => ({ id, kind: 'review' }));
   // A new card only when the reviews leave room for it.
-  const fresh = order.find((id) => state.cards[id]?.relearn) ?? order.find((id) => !state.cards[id]);
+  const fresh = order.find((id) => !state.cards[id] || state.cards[id].relearn); // always in learning order, taught again or not
   if (fresh && !learned && queue.length < slots) queue.push({ id: fresh, kind: 'new' });
   return { date: today, started: false, queue, pos: 0, phase: firstPhase(queue[0]), spent: 0 };
 }

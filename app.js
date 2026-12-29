@@ -1,4 +1,4 @@
-import * as srs from './srs.js?v=4';
+import * as srs from './srs.js?v=5';
 import { createCharacter } from './character.js?v=2';
 
 const KEY = 'susim';
@@ -576,7 +576,7 @@ const niceDay = (key) => `${Number(key.slice(5, 7))}월 ${Number(key.slice(8))}�
 
 function whenText(c, t) {
   if (c.done) return '복습 끝';
-  if (c.relearn) return '곧 다시 배워요';
+  if (c.relearn) return '차례가 되면 다시 배워요';
   if (c.due <= t) return '오늘 복습';
   return c.due === srs.addDays(t, 1) ? '내일 복습' : `${niceDay(c.due)} 복습`;
 }
