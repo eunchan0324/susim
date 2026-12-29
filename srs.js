@@ -29,6 +29,9 @@ export function newState() {
   return { version: 2, settings: { theme: 'auto' }, cards: {}, days: {}, labs: {}, session: null, lastBackup: null, firstDay: null };
 }
 
+// From the first card again. What was written during experiments and the screen mode stay.
+export const startAgain = (state) => ({ ...newState(), settings: state.settings, labs: state.labs });
+
 // Finished at least once, even if it was started over since.
 export const tried = (state, id) => !!(state.labs[id]?.done || state.labs[id]?.past?.length);
 

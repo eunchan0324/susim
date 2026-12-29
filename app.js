@@ -1,8 +1,9 @@
-import * as srs from './srs.js?v=5';
+import * as srs from './srs.js?v=6';
 import { createCharacter } from './character.js?v=2';
 
 const KEY = 'susim';
 const OLD_KEY = 'cs-card'; // the first version's record: read once, then left untouched
+const KEPT_KEY = 'susim-before-reset'; // the record as it was before starting again, in the backup format
 const root = document.getElementById('app');
 let deck = null;      // { stages: [{ title, cards }], order, total, byId }
 let state = null;
@@ -87,6 +88,16 @@ function load() {
   } catch { /* fall through */ }
   if (text) localStorage.setItem(`${KEY}-broken`, text);
   return srs.newState();
+}
+
+// Another tab wrote a newer record. Without this, that tab's reset would be undone when this one saves.
+function follow(e) {
+  if (e.key !== KEY || !e.newValue) return;
+  state = load();
+  undo = null;
+  applyTheme();
+  ensureSession();
+  render();
 }
 
 const begun = ({ queue, pos, phase }) => pos > 0 || phase !== srs.firstPhase(queue[0]);
@@ -568,7 +579,8 @@ function settingsScreen() {
       h('h2', {}, '출처'),
       h('p', { class: 'hint' }, '질문은 ', source('https://github.com/ksundong/backend-interview-question', 'ksundong/backend-interview-question'),
         '(CC BY-NC 2.0 KR)을 바탕으로 했고, 답과 설명은 공식 문서를 참고해 새로 썼어요.'),
-      h('p', { class: 'hint', style: 'margin-top:8px' }, '더 읽을 글은 ', source('https://github.com/Integerous/goQuality-dev-contents', 'Integerous/goQuality-dev-contents'), '(MIT)에서 골랐어요.')),
+      h('p', { class: 'hint', style: 'margin-top:8px' }, '더 읽을 글은 ', source('https://github.com/Integerous/goQuality-dev-contents', 'Integerous/goQuality-dev-contents'), '(MIT)에서 골랐어요.'),
+      resetSection()),
   ];
 }
 
@@ -614,8 +626,10 @@ function progressScreen() {
   ];
 }
 
+const asBackup = () => JSON.stringify({ app: 'cs-card', saved: today(), state: { ...state, session: null } });
+
 async function backup() {
-  const text = JSON.stringify({ app: 'cs-card', saved: today(), state: { ...state, session: null } });
+  const text = asBackup();
   const name = `susim-${today()}`;
   const touch = matchMedia('(pointer: coarse)').matches;
   const file = [new File([text], `${name}.json`, { type: 'application/json' }), new File([text], `${name}.txt`, { type: 'text/plain' })]
@@ -644,16 +658,65 @@ async function pickBackup(e) {
   catch (err) { e.target.value = ''; toast(err.message); }
 }
 
-function restore() {
-  // experiment notes live on the computer, so a phone's backup must not erase them
-  state = { ...view.pending, labs: { ...view.pending.labs, ...state.labs } };
+// Replace the whole record and go back to the first screen.
+function replaceState(next, done) {
+  state = next;
+  undo = null;
   applyTheme();
-  state.lastBackup = today();
   view = { name: 'today' };
   ensureSession();
   save();
   render();
-  toast('진도를 복원했어요.');
+  toast(done);
+}
+
+// experiment notes live on the computer, so a phone's backup must not erase them
+const restore = () => replaceState({ ...view.pending, lastBackup: today(), labs: { ...view.pending.labs, ...state.labs } }, '진도를 복원했어요.');
+
+function keptRecord() {
+  try { return srs.parseBackup(localStorage.getItem(KEPT_KEY)); } catch { return null; }
+}
+
+// Keep the current record aside. False when it could not be stored, so nothing is erased without a copy.
+function keepRecord() {
+  try { localStorage.setItem(KEPT_KEY, asBackup()); return true; }
+  catch { toast('지금 기록을 보관하지 못해서 그대로 뒀어요.'); return false; }
+}
+
+function reset() {
+  if (keepRecord()) replaceState(srs.startAgain(state), '처음부터 다시 시작해요.');
+}
+
+// The two records change places, so this can be undone the same way.
+function bringBack() {
+  const old = keptRecord();
+  if (Object.keys(state.cards).length === 0) localStorage.removeItem(KEPT_KEY);
+  else if (!keepRecord()) return;
+  replaceState({ ...old, settings: state.settings, labs: { ...old.labs, ...state.labs } }, '지운 기록을 되살렸어요.');
+}
+
+// Ask first, right where the button was.
+function ask(name) {
+  show({ ...view, pending: null, ask: name });
+  root.querySelector('.ask')?.scrollIntoView({ block: 'center' });
+}
+
+const amount = (s) => `카드 ${Object.keys(s.cards).length}개, 수심 ${srs.meters(s)}m`;
+
+function resetSection() {
+  const old = keptRecord();
+  const empty = Object.keys(state.cards).length === 0;
+  const confirm = (text, label, action) => h('div', { class: 'notice ask', style: 'margin-top:14px' }, h('p', {}, text),
+    h('div', { class: 'row' }, btn('취소', () => ask(null)), btn(label, action, 'main')));
+  return [
+    h('h2', {}, '처음부터'),
+    h('div', { class: 'line' }, h('span', {}, '처음부터 다시 시작', h('small', {}, empty ? '아직 지울 기록이 없어요' : `지금 기록: ${amount(state)}`)),
+      !empty && h('button', { type: 'button', class: 'act', onclick: () => ask('reset') }, '지우기')),
+    view.ask === 'reset' && confirm('이 기기의 카드 진도와 복습 날짜, 수심을 지우고 1단계 첫 카드부터 시작할까요? 실험에 적은 내용은 남아요.', '다시 시작', reset),
+    old && h('div', { class: 'line' }, h('span', {}, '지운 기록 되살리기', h('small', {}, `지우기 전 기록: ${amount(old)}`)),
+      h('button', { type: 'button', class: 'act', onclick: () => ask('bringBack') }, '되살리기')),
+    old && view.ask === 'bringBack' && confirm(empty ? '지우기 전 기록으로 돌아갈까요?' : '지우기 전 기록으로 돌아갈까요? 지금 기록은 대신 여기에 보관해요.', '되살리기', bringBack),
+  ];
 }
 
 // ---------- render ----------
@@ -711,6 +774,7 @@ async function start() {
   };
   followLink();
   addEventListener('hashchange', followLink);
+  addEventListener('storage', follow);
   wide.addEventListener('change', () => {
     if (view.name === (wide.matches ? 'lab' : 'desk')) { // the same card in the other layout
       if (card(view.id).lab) openLab(view.id); else show({ name: 'peek', id: view.id });

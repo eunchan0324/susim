@@ -287,3 +287,16 @@ test('다시 시작한 실험은 해본 것으로 남고, 지난 기록이 모�
   assert.equal(s.pickLab(st, ['a'], () => true), null);
   assert.deepEqual(s.parseBackup(JSON.stringify({ app: 'cs-card', state: st })).labs, st.labs);
 });
+
+test('처음부터 다시 시작하면 진도만 지워지고 실험 메모와 화면 모드는 남는다', () => {
+  const st = { ...s.migrate(old), lastBackup: '2026-12-28' };
+  s.finishDay(st, '2026-12-29', 4, 250);
+  st.labs.a = { guess: '예상', actual: '결과', why: '이유', done: '2026-12-29', past: [] };
+  const before = structuredClone(st);
+  const again = s.startAgain(st);
+  assert.deepEqual(again, { ...s.newState(), settings: { theme: 'dark' }, labs: st.labs });
+  assert.equal(s.meters(again), 0);
+  assert.equal(s.dayNumber(again, '2026-12-29'), 1);
+  assert.deepEqual(s.buildSession(again, ['e', 'a'], '2026-12-29').queue, [{ id: 'e', kind: 'new' }], '같은 날에도 첫 카드부터');
+  assert.deepEqual(st, before, '원래 기록은 바뀌지 않는다');
+});
