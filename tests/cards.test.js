@@ -48,9 +48,10 @@ for (const c of cards) {
     assert.ok(c.follow.length >= 2 && c.follow.length <= 5);
     for (const f of c.follow) for (const k of ['q', 'key', 'a', 'why']) assert.ok(f[k]?.trim(), k);
     if (c.lab) {
-      for (const k of ['title', 'need', 'guess', 'explain', 'compare']) assert.ok(c.lab[k]?.trim(), k);
+      for (const k of ['title', 'need', 'watch', 'guess', 'explain', 'compare']) assert.ok(c.lab[k]?.trim(), k);
       assert.ok(c.lab.minutes >= 5 && c.lab.minutes <= 15);
-      for (const s of [...c.lab.steps, ...c.lab.again.steps, c.lab.result]) assert.ok(s.p.length && s.code.length);
+      for (const s of [...c.lab.steps, ...c.lab.again.steps, c.lab.result]) assert.ok(s.p.length && (!s.code || s.code.length));
+      assert.ok(c.lab.learned.length >= 2 && c.lab.learned.every((r) => r.length === 2 && r.every((t) => t.trim())), 'learned');
       assert.ok(c.lab.again.h.trim() && c.lab.reread.note.trim() && c.lab.reread.parts.length);
       for (const p of c.lab.reread.parts) assert.ok(c.study.sections.some((s) => s.h === p), p);
       for (const m of c.lab.more) assert.ok(m.q.trim() && m.a.trim());

@@ -304,7 +304,14 @@ async function sendToComputer(id) {
 const codeBlock = (code) => h('div', { class: 'code' }, h('pre', { tabindex: 0 }, code.join('\n')),
   wide.matches && h('button', { type: 'button', class: 'act', onclick: () => copy(code.join('\n'), '복사했어요.') }, '복사'));
 
-const steps = (list) => list.map((s) => [h('h3', {}, s.h), s.p.map((t) => h('p', {}, t)), codeBlock(s.code)]);
+const steps = (list) => list.map((s) => [h('h3', {}, s.h), s.p.map((t) => h('p', {}, t)), s.code && codeBlock(s.code)]);
+// What to look at while running it, and afterwards what each thing that was seen means.
+const watchFor = ({ watch }) => h('p', { class: 'key' }, h('small', {}, '이걸 보면 돼요'), watch);
+const learned = ({ learned: rows, compare }) => [
+  h('table', {}, h('thead', {}, h('tr', {}, ['내가 본 것', '알게 된 것'].map((t) => h('th', { scope: 'col' }, t)))),
+    h('tbody', {}, rows.map(([saw, means]) => h('tr', {}, h('th', { scope: 'row' }, saw), h('td', {}, means))))),
+  h('p', { class: 'key' }, h('small', {}, '한 줄로 하면'), compare),
+];
 const digDeeper = ({ more }) => [h('h2', {}, '더 파보기'),
   more.map((m) => h('details', {}, h('summary', {}, m.q), h('div', {}, h('p', {}, m.a), m.code && codeBlock(m.code))))];
 const said = (title, text) => text?.trim() && [h('h3', {}, title), h('p', { class: 'said' }, text.trim())];
@@ -342,13 +349,14 @@ function labBody(c) {
     h('p', { class: 'meta' }, `직접 해보기 · 약 ${lab.minutes}분`),
     h('h1', { class: 'small' }, lab.title),
     !wide.matches && h('div', { class: 'notice' }, h('p', {}, '실행은 PC에서 해요. 폰에서는 어떤 실험인지 미리 읽어 보세요.'), btn('PC로 주소 보내기', () => sendToComputer(id), 'main')),
+    watchFor(lab),
     h('h2', {}, '1. 먼저 예상하기'), field('guess', lab.guess, '틀려도 괜찮아요. 그렇게 생각한 이유도 적어 보세요.'),
     h('h2', {}, '2. 실행하기'), h('p', { class: 'muted' }, lab.need), steps(lab.steps),
-    h('h2', {}, '3. 결과 비교하기'), wide.matches && field('actual', '화면에 나온 결과를 적어 두세요.', '그대로 붙여 넣어도 돼요.'),
+    h('h2', {}, wide.matches ? '3. 결과 적기' : '3. 결과 보기'), wide.matches && field('actual', '화면에 나온 결과를 적어 두세요.', '그대로 붙여 넣어도 돼요.'),
     h('details', {}, h('summary', {}, '예시 결과 보기'), h('div', {}, lab.result.p.map((t) => h('p', {}, t)), h('pre', {}, lab.result.code.join('\n')))),
     h('h2', {}, `4. ${lab.again.h}`), steps(lab.again.steps),
     h('h2', {}, '5. 이유를 내 말로 쓰기'), field('why', lab.explain, '한두 줄이면 충분해요.'),
-    !wide.matches && h('details', {}, h('summary', {}, '설명 보기'), h('div', {}, h('p', {}, lab.compare))),
+    !wide.matches && h('details', {}, h('summary', {}, '그래서 뭘 배우나요?'), h('div', {}, learned(lab))),
     wide.matches ? btn('다 했어요', finish, 'main', '설명과 비교하고 이론을 다시 읽어요') : !mine.done && btn('PC에서 해봤어요', markDone),
     digDeeper(lab),
     wide.matches && earlier(mine.past),
@@ -364,7 +372,7 @@ function labNotes(c) {
     h('h1', { class: 'small' }, lab.title),
     h('p', {}, `왼쪽에 표시한 이론을 다시 읽어 보세요. ${lab.reread.note}`),
     written(mine),
-    h('p', { class: 'key' }, h('small', {}, '설명과 비교해 보세요'), lab.compare),
+    h('h2', {}, '그래서 뭘 배웠나요?'), learned(lab),
     btn('다시 해보기', () => startOver(id), '', '지금 적은 내용은 지난 기록에 남아요'),
     digDeeper(lab),
     earlier(mine.past ?? []),
